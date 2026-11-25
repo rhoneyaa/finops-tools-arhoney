@@ -75,6 +75,32 @@ func USD(v float64) string { return "$" + group(whole(math.Abs(v))) }
 
 func SUSD(v float64) string { return sign(math.Round(v)) + USD(v) }
 
+// minusOnly is the sign a quantity wears when a minus is meaningful but a
+// plus is noise. Rounding decides it, so a cost line of −$0.40 prints "$0"
+// rather than "−$0": a figure that rounds to nothing did not go negative on
+// screen, whatever it did in the data.
+func minusOnly(v float64) string {
+	if math.Round(v) < 0 {
+		return Minus
+	}
+	return ""
+}
+
+// Amount formats an exact figure that may legitimately be negative — a cost
+// line carrying a refund, a credit or a Savings Plans negation. Cost Explorer
+// returns those unfiltered, so a per-service breakdown has them routinely.
+//
+// Neither existing formatter fits: USD is magnitude-only and silently prints
+// −$1,204 as $1,204, while SUSD writes "+$1,204" for an ordinary amount and a
+// plus on a plain amount column is noise. formatting.md § 2's table has no
+// entry for this case; it is recorded as an upstream gap, and this pair fills
+// it locally until the spec has one.
+func Amount(v float64) string { return minusOnly(v) + USD(v) }
+
+// AmountCompact is Amount at Money's magnitude thresholds, for dense columns
+// and chart axis labels.
+func AmountCompact(v float64) string { return minusOnly(v) + Money(v) }
+
 func Pct(v float64, dp int) string {
 	return Signed(strconv.FormatFloat(v, 'f', dp, 64)) + "%"
 }

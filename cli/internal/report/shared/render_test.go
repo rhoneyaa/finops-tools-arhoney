@@ -23,9 +23,11 @@ func singlePanelReport() Report {
 		Month:       "2026-07",
 		Metric:      "Net amortized cost",
 		GeneratedAt: "2026-11-25 09:00:00 UTC",
+		// Reporting month, Metric and Generated are derived from the fields
+		// above; a report restating one of them is a Validate violation.
 		Meta: []MetaPair{
-			{Term: "Reporting month", Value: "July 2026"},
-			{Term: "Metric", Value: "Net amortized"},
+			{Term: "Window", Value: "2026-07-01 – 2026-07-31"},
+			{Term: "Accounts", Value: "12 accounts"},
 		},
 		Panels: []Panel{{
 			Scope: Scope{ID: "all", Label: "All payers"},
@@ -48,7 +50,7 @@ func twoPanelReport() Report {
 		Month:       "2026-07",
 		Metric:      "Net amortized cost",
 		GeneratedAt: "2026-11-25 09:00:00 UTC",
-		Meta:        []MetaPair{{Term: "Reporting month", Value: "July 2026"}},
+		Meta:        []MetaPair{{Term: "Window", Value: "2026-07-01 – 2026-07-31"}},
 		Provenance:  &Banner{Label: "Sample data", Text: "Sanitized run; figures are not production spend."},
 		Shared: []Section{
 			{ID: "s-fleet", Title: "Fleet composition"},
@@ -688,5 +690,70 @@ func TestMastheadPublishesProvenanceWithoutAMetaPair(t *testing.T) {
 	// The report's own pairs follow the derived ones, never replace them.
 	if strings.Index(doc, "<dt>Metric</dt>") > strings.Index(doc, "<dt>Window</dt>") {
 		t.Error("derived provenance pairs should precede the report's own")
+	}
+}
+
+// TestRenderRejectsAMetaPairThatRestatesADerivedTerm covers the other way the
+// masthead and the CSV bundle could disagree: the shell writes Reporting
+// month, Metric and Generated from the Report's own fields, so a Meta pair
+// repeating one of those terms puts two values for it on the page while the
+// bundle, which dedupes, carries only the derived one.
+func TestRenderRejectsAMetaPairThatRestatesADerivedTerm(t *testing.T) {
+	for _, term := range []string{"Reporting month", "Metric", "Generated", "  metric  "} {
+		t.Run(term, func(t *testing.T) {
+			r := singlePanelReport()
+			r.Meta = append(r.Meta, MetaPair{Term: term, Value: "something else"})
+
+			var buf bytes.Buffer
+			err := Render(&buf, r)
+			if err == nil {
+				t.Fatalf("Render accepted a Meta pair restating %q", term)
+			}
+			if !strings.Contains(err.Error(), "R-7.12") {
+				t.Errorf("error %q does not name the requirement", err)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("Render wrote %d bytes for an invalid report, want 0", buf.Len())
+			}
+		})
+	}
+}
+
+// TestMastheadShowsEachDerivedTermOnce is the rendered half of the same rule.
+func TestMastheadShowsEachDerivedTermOnce(t *testing.T) {
+	doc := renderString(t, singlePanelReport())
+	for _, term := range []string{MetaTermMonth, MetaTermMetric, MetaTermGenerated} {
+		if n := strings.Count(doc, "<dt>"+term+"</dt>"); n != 1 {
+			t.Errorf("masthead carries %d <dt>%s</dt>, want 1", n, term)
+		}
+	}
+}
+
+// TestBehaviourLayerReadsTheShellAttributes closes the Go/JS join for R-7.12.
+//
+// provenanceRowsFrom is tested as a pure function and the shell is tested for
+// the attributes it writes, but nothing tied the two together: renaming
+// data-metric on either side left every Go and node test green while the CSV
+// bundle shipped an empty Metric. This asserts the two halves name the same
+// attributes. The DOM behaviour itself is Task 11's browser harness.
+func TestBehaviourLayerReadsTheShellAttributes(t *testing.T) {
+	layout, err := templateFS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(InlineJS())
+
+	for attr, field := range map[string]string{
+		"data-report":    "{{.Slug}}",
+		"data-month":     "{{.Month}}",
+		"data-metric":    "{{.Metric}}",
+		"data-generated": "{{.GeneratedAt}}",
+	} {
+		if !strings.Contains(string(layout), attr+`="`+field+`"`) {
+			t.Errorf("layout.html does not write %s=%q on the shell", attr, field)
+		}
+		if !strings.Contains(js, `'`+attr+`'`) {
+			t.Errorf("report.js never reads %s", attr)
+		}
 	}
 }

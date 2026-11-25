@@ -223,14 +223,16 @@ func newShellVM(r Report) shellVM {
 //
 // They are derived rather than written by each report for the same reason the
 // fields exist (R-7.12): the page and the CSV bundle's provenance block are
-// then two views of one set of values and cannot disagree. A report that
-// writes its own "Metric" pair gets it listed once, because report.js drops a
-// masthead pair whose term it has already emitted.
+// then two views of one set of values and cannot disagree. A report cannot
+// restate one of the three — Validate rejects a Meta pair whose term collides
+// with a derived one, so this appends r.Meta without having to choose a
+// winner. report.js dedupes on its own side because it reads a document, not
+// a Report, and cannot assume Go built it.
 func provenanceMeta(r Report) []MetaPair {
 	meta := []MetaPair{
-		{Term: "Reporting month", Value: r.Month},
-		{Term: "Metric", Value: r.Metric},
-		{Term: "Generated", Value: r.GeneratedAt},
+		{Term: MetaTermMonth, Value: r.Month},
+		{Term: MetaTermMetric, Value: r.Metric},
+		{Term: MetaTermGenerated, Value: r.GeneratedAt},
 	}
 	return append(meta, r.Meta...)
 }

@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -554,4 +556,58 @@ func TestThreeSeriesUsesPaletteInOrder(t *testing.T) {
 func makeLabels(n int) []string {
 	labels := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 	return labels[:n]
+}
+
+// TestShareBarNegativeValue asserts a negative share draws no bar rather than
+// a negative-length one. A refund or a credit in a cost column is ordinary
+// data, and width:-6px is not a length.
+func TestShareBarNegativeValue(t *testing.T) {
+	for _, c := range []Cell{ShareBarCell(-120, 1000, "−12.0%"), BarOnlyCell(-120, 1000)} {
+		s := string(c.HTML)
+		if strings.Contains(s, "width:-") {
+			t.Errorf("negative value drew a negative bar: %q", s)
+		}
+		if !strings.Contains(s, "width:0px") {
+			t.Errorf("expected width:0px, got %q", s)
+		}
+	}
+	// The label keeps the sign: the share really is negative.
+	if !strings.Contains(string(ShareBarCell(-120, 1000, "−12.0%").HTML), "−12.0%") {
+		t.Error("the share bar label lost its sign")
+	}
+}
+
+// TestShareBarClampsAboveTheTrack asserts a share over 100% stops at the
+// track rather than stretching the cell.
+func TestShareBarClampsAboveTheTrack(t *testing.T) {
+	if s := string(ShareBarCell(2000, 1000, "200.0%").HTML); !strings.Contains(s, "width:100px") {
+		t.Errorf("expected the bar held at the track, got %q", s)
+	}
+}
+
+// TestLineChartZeroIncludesRatherThanClamps asserts a negative point stays
+// inside the plot box when Zero is set. The SVG is rendered with
+// overflow:visible, so a point outside the box draws over the page.
+func TestLineChartZeroIncludesRatherThanClamps(t *testing.T) {
+	svg := string(LineChartSVG(LineChart{
+		Title:  "Daily net amortized cost",
+		Series: []Series{{Label: "Daily", Values: []float64{100, -50, 200}, EndRaw: "$200"}},
+		Zero:   true,
+	}))
+
+	// The plot box is padTop (20) to padTop+plotHeight (360) in viewBox units.
+	re := regexp.MustCompile(`cy="([-0-9.]+)"`)
+	matches := re.FindAllStringSubmatch(svg, -1)
+	if len(matches) != 3 {
+		t.Fatalf("expected 3 markers, got %d", len(matches))
+	}
+	for _, m := range matches {
+		cy, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("unparseable cy %q", m[1])
+		}
+		if cy < 20 || cy > 360 {
+			t.Errorf("marker at cy=%v is outside the plot box", cy)
+		}
+	}
 }

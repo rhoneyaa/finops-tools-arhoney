@@ -128,7 +128,11 @@ func LineChartSVG(c LineChart) template.HTML {
 		}
 	}
 
-	if c.Zero {
+	// Zero means "include zero in the domain", not "clamp the domain to zero".
+	// Clamping drops a negative point below the plot box, and the SVG is
+	// rendered with overflow:visible, so it draws over the page rather than
+	// being hidden. A refund or credit in a cost series is ordinary data.
+	if c.Zero && yMin > 0 {
 		yMin = 0
 	}
 
@@ -239,22 +243,36 @@ func ValidateLineChart(c LineChart) error {
 	return nil
 }
 
+// trackPx is the share bar's track width in pixels.
+const trackPx = 100
+
+// barWidthPx is value / max of the track, bounded to the track.
+//
+// A zero max gives zero width, never NaN. A negative value — a refund or a
+// credit in a cost column — gives zero width rather than width:-6px, which is
+// not a length a bar can have: the share is still written in the label, where
+// the sign is readable. A value above max is held at the track for the same
+// reason, since a bar wider than its own track reads as a layout defect.
+func barWidthPx(value, max float64) float64 {
+	if max <= 0 {
+		return 0
+	}
+	switch px := (value / max) * trackPx; {
+	case px < 0:
+		return 0
+	case px > trackPx:
+		return trackPx
+	default:
+		return px
+	}
+}
+
 // ShareBarCell returns a cell with a share bar: a horizontal bar with a label.
 // The <em> carries the label and is what the exporter reads (modules.md § Cell
 // kinds, Share bar row).
-//
-// Width is value / max * track in pixels; a zero max gives zero width, never
-// NaN (Review Focus).
 func ShareBarCell(value, max float64, label string) Cell {
-	const trackPx = 100 // the bar track width in pixels
-
-	var widthPx float64
-	if max > 0 {
-		widthPx = (value / max) * trackPx
-	}
-
 	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i><em>%s</em></span>`,
-		widthPx, template.HTMLEscapeString(label))
+		barWidthPx(value, max), template.HTMLEscapeString(label))
 
 	return Cell{
 		HTML: template.HTML(html), //nolint:gosec // label is escaped
@@ -265,14 +283,8 @@ func ShareBarCell(value, max float64, label string) Cell {
 // data-x so a cell whose value is drawn rather than written can still export
 // (R-7.8).
 func BarOnlyCell(value, max float64) Cell {
-	const trackPx = 100
-
-	var widthPx float64
-	if max > 0 {
-		widthPx = (value / max) * trackPx
-	}
-
-	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i></span>`, widthPx)
+	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i></span>`,
+		barWidthPx(value, max))
 
 	return Cell{
 		HTML:  template.HTML(html), //nolint:gosec // no user input

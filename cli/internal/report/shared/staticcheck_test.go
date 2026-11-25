@@ -461,3 +461,21 @@ func TestMultiScopeReportWithDistinctIDsIsClean(t *testing.T) {
 		t.Errorf("a two-scope report with distinct table ids reported %d violations: %v", len(v), v)
 	}
 }
+
+// TestStaticChecksDoesNotModifyItsInput covers a defect found while rendering
+// a report twice: the strip used to append into a sub-slice of the caller's
+// document, writing "</style>" over the bytes that followed the element. A
+// caller that verified a document and then wrote it out shipped a corrupted
+// one, and the corruption was invisible to the checks themselves.
+func TestStaticChecksDoesNotModifyItsInput(t *testing.T) {
+	doc := []byte(`<!doctype html><html><head><meta charset="utf-8">` +
+		`<style>.t{color:var(--ink)}</style></head><body>` +
+		`<div class="shell" data-report="costs"><p>after the style</p></div>` +
+		`<script>var a = 1;</script></body></html>`)
+
+	before := string(doc)
+	StaticChecks(doc)
+	if string(doc) != before {
+		t.Errorf("StaticChecks modified the document it was given:\n got %q\nwant %q", doc, before)
+	}
+}

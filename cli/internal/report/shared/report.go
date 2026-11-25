@@ -99,6 +99,23 @@ type Report struct {
 	SourceJSON  string // the core struct marshalled once, for the JSON export (R-7.3)
 }
 
+// The masthead terms the shell writes from the Report's own provenance
+// fields. They are constants because three things have to agree on them: the
+// masthead, Validate's collision check, and the terms report.js emits in the
+// CSV bundle's provenance block.
+const (
+	MetaTermMonth     = "Reporting month"
+	MetaTermMetric    = "Metric"
+	MetaTermGenerated = "Generated"
+)
+
+// derivedMetaTerms is the set Validate refuses to let a report redefine.
+var derivedMetaTerms = []string{MetaTermMonth, MetaTermMetric, MetaTermGenerated}
+
+// metaKey normalises a metadata term for comparison, matching what report.js
+// does when it drops a masthead pair it has already emitted.
+func metaKey(term string) string { return strings.ToLower(strings.TrimSpace(term)) }
+
 // Validate reports every structural violation it can see, as a joined error:
 // the shape of the panels, scopes and sections, and the existence of every
 // partial a section names. Task 9 adds the figure and series checks.
@@ -116,6 +133,22 @@ func Validate(r Report) error {
 	} {
 		if strings.TrimSpace(f.value) == "" {
 			errs = append(errs, fmt.Errorf("report %s is empty (R-7.12)", f.name))
+		}
+	}
+
+	// A Meta pair may not restate a term the shell derives from those fields.
+	// The masthead would then carry two values for one term — the derived one
+	// and the report's — while the CSV bundle, which dedupes, carries only the
+	// derived one. That is exactly the disagreement between the page and its
+	// export that first-class provenance fields exist to prevent.
+	derived := make(map[string]string, len(derivedMetaTerms))
+	for _, term := range derivedMetaTerms {
+		derived[metaKey(term)] = term
+	}
+	for _, p := range r.Meta {
+		if term, ok := derived[metaKey(p.Term)]; ok {
+			errs = append(errs, fmt.Errorf(
+				"report Meta restates %q, which the shell derives from the report's own fields (R-7.12)", term))
 		}
 	}
 
