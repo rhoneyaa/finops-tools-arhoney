@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 
 const {
   numOf, csvCell, guard, cellText, gridRows, csvBody, tsvBody, exportBody,
-  slug, fileBase,
+  slug, fileBase, provenanceRowsFrom,
 } = require('./report.js');
 
 /* ── numOf: the parse-back contract (formatting.md § 7) ──────────────────── */
@@ -262,4 +262,44 @@ test('fileBase builds <report>_<scope>_<YYYY-MM> and drops an absent part', () =
   assert.equal(fileBase('costs', 'all', '2026-07'), 'costs_all_2026-07');
   assert.equal(fileBase('costs', '', '2026-07'), 'costs_2026-07');
   assert.equal(fileBase('costs', 'all', ''), 'costs_all');
+});
+
+/* ── provenanceRowsFrom: R-7.12 ──────────────────────────────────────────── */
+
+test('the provenance block names report, scope, month, metric and generated-at', () => {
+  // R-7.12 is structural: these five come from fields on the Go Report, read
+  // off the shell's data attributes, not from whichever <dt>/<dd> pairs a
+  // report author remembered to publish.
+  assert.deepEqual(
+    provenanceRowsFrom({
+      report: 'Costs Report', scope: 'All payers', month: '2026-07',
+      metric: 'Net amortized cost', generated: '2026-07-31 09:00:00 UTC',
+    }, []),
+    [
+      ['Report', 'Costs Report'],
+      ['Scope', 'All payers'],
+      ['Reporting month', '2026-07'],
+      ['Metric', 'Net amortized cost'],
+      ['Generated', '2026-07-31 09:00:00 UTC'],
+    ]);
+});
+
+test('an unscoped report drops the scope row rather than leaving it empty', () => {
+  const rows = provenanceRowsFrom(
+    { report: 'Costs Report', scope: '', month: '2026-07', metric: 'Net amortized cost', generated: 'then' },
+    []);
+  assert.deepEqual(rows.map((r) => r[0]), ['Report', 'Reporting month', 'Metric', 'Generated']);
+});
+
+test('masthead pairs follow the required rows, and a repeat of one is dropped', () => {
+  const rows = provenanceRowsFrom(
+    { report: 'Costs Report', scope: '', month: '2026-07', metric: 'Net amortized cost', generated: 'then' },
+    [['Metric', 'Net amortized cost'], ['Window', '2026-07-01 – 2026-07-31']]);
+  assert.deepEqual(rows, [
+    ['Report', 'Costs Report'],
+    ['Reporting month', '2026-07'],
+    ['Metric', 'Net amortized cost'],
+    ['Generated', 'then'],
+    ['Window', '2026-07-01 – 2026-07-31'],
+  ]);
 });

@@ -72,17 +72,31 @@ type Panel struct {
 }
 
 // Report is the top-level view model for the HTML render layer.
+//
+// Title, Slug, Month, Metric and GeneratedAt are the five figures R-7.12 wants
+// at the head of the CSV bundle (report, scope, reporting month, metric,
+// generated-at; the scope comes from the panel). They are fields rather than
+// MetaPairs because the bundle used to be assembled from whatever <dt>/<dd>
+// pairs the masthead happened to carry: a report that omitted "Metric" shipped
+// a bundle without one and nothing failed. Validate requires all five, the
+// shell emits them as data attributes and publishes them in the masthead, and
+// report.js reads the attributes — so the requirement no longer depends on a
+// report author remembering a pair.
 type Report struct {
-	Org        string // "Cloud Financial Operations"
-	Title      string
-	Slug       string // export filename stem, e.g. "costs" (R-7.11)
-	Month      string // "2026-07", for export filenames (R-7.11)
-	Meta       []MetaPair
-	Provenance *Banner   // nil for a production run; omitted entirely, never empty
-	Shared     []Section // sections that do not vary by scope (R-2.9)
-	Panels     []Panel
-	Footnotes  []string
-	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
+	Org   string // "Cloud Financial Operations"
+	Title string
+	Slug  string // export filename stem, e.g. "costs" (R-7.11)
+	Month string // "2026-07", for export filenames (R-7.11)
+	// Metric is the measurement basis in prose, e.g. "Net amortized cost".
+	Metric string
+	// GeneratedAt is the run time, already formatted in UTC (R-1.2, R-8.7).
+	GeneratedAt string
+	Meta        []MetaPair
+	Provenance  *Banner   // nil for a production run; omitted entirely, never empty
+	Shared      []Section // sections that do not vary by scope (R-2.9)
+	Panels      []Panel
+	Footnotes   []string
+	SourceJSON  string // the core struct marshalled once, for the JSON export (R-7.3)
 }
 
 // Validate reports every structural violation it can see, as a joined error:
@@ -90,6 +104,20 @@ type Report struct {
 // partial a section names. Task 9 adds the figure and series checks.
 func Validate(r Report) error {
 	var errs []error
+
+	// The provenance fields (R-7.12). The CSV bundle's first block is built
+	// from these, so an empty one is a bundle that quietly omits a MUST.
+	for _, f := range []struct{ name, value string }{
+		{"Title", r.Title},
+		{"Slug", r.Slug},
+		{"Month", r.Month},
+		{"Metric", r.Metric},
+		{"GeneratedAt", r.GeneratedAt},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			errs = append(errs, fmt.Errorf("report %s is empty (R-7.12)", f.name))
+		}
+	}
 
 	// A report must have at least one panel (R-2.8).
 	if len(r.Panels) == 0 {

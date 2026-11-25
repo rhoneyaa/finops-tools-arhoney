@@ -99,10 +99,12 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 func TestStaticChecksPassCleanReport(t *testing.T) {
 	// Build a minimal valid report
 	r := Report{
-		Org:   "Cloud Financial Operations",
-		Title: "Test Report",
-		Slug:  "test",
-		Month: time.Now().Format("2006-01"),
+		Org:         "Cloud Financial Operations",
+		Title:       "Test Report",
+		Slug:        "test",
+		Month:       time.Now().Format("2006-01"),
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-11-25 09:00:00 UTC",
 		Meta: []MetaPair{
 			{Term: "Report window", Value: "2026-10"},
 		},
@@ -140,10 +142,12 @@ func TestStaticChecksPassCleanReport(t *testing.T) {
 func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
 	// Build a minimal valid report to get the stylesheet
 	r := Report{
-		Org:   "Cloud Financial Operations",
-		Title: "Test Report",
-		Slug:  "test",
-		Month: time.Now().Format("2006-01"),
+		Org:         "Cloud Financial Operations",
+		Title:       "Test Report",
+		Slug:        "test",
+		Month:       time.Now().Format("2006-01"),
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-11-25 09:00:00 UTC",
 		Meta: []MetaPair{
 			{Term: "Report window", Value: "2026-10"},
 		},

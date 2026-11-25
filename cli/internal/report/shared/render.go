@@ -83,13 +83,15 @@ func renderPartial(name string, vm any) (template.HTML, error) {
 // shellVM is the view model layout.html executes against. It is built from a
 // Report by newShellVM and holds nothing a Report does not imply.
 type shellVM struct {
-	Org        string
-	Title      string
-	Slug       string
-	Month      string
-	Brand      string
-	Meta       []MetaPair
-	Provenance *Banner
+	Org         string
+	Title       string
+	Slug        string
+	Month       string
+	Metric      string
+	GeneratedAt string
+	Brand       string
+	Meta        []MetaPair
+	Provenance  *Banner
 
 	// Multi is true when the report has a scope axis: more than one panel.
 	// It drives the tab strip, the scope headings and the anchor namespacing.
@@ -159,18 +161,20 @@ func newShellVM(r Report) shellVM {
 	multi := len(r.Panels) > 1
 
 	vm := shellVM{
-		Org:        r.Org,
-		Title:      r.Title,
-		Slug:       r.Slug,
-		Month:      r.Month,
-		Brand:      brandTag(r.Slug),
-		Meta:       r.Meta,
-		Provenance: r.Provenance,
-		Multi:      multi,
-		Footnotes:  append([]string(nil), r.Footnotes...),
-		CSS:        InlineCSS(),
-		JS:         InlineJS(),
-		SourceJSON: escapeSourceJSON(r.SourceJSON),
+		Org:         r.Org,
+		Title:       r.Title,
+		Slug:        r.Slug,
+		Month:       r.Month,
+		Metric:      r.Metric,
+		GeneratedAt: r.GeneratedAt,
+		Brand:       brandTag(r.Slug),
+		Meta:        provenanceMeta(r),
+		Provenance:  r.Provenance,
+		Multi:       multi,
+		Footnotes:   append([]string(nil), r.Footnotes...),
+		CSS:         InlineCSS(),
+		JS:          InlineJS(),
+		SourceJSON:  escapeSourceJSON(r.SourceJSON),
 	}
 
 	// Shared sections render once, outside the scope axis (R-2.9), so their
@@ -212,6 +216,23 @@ func newShellVM(r Report) shellVM {
 	}
 
 	return vm
+}
+
+// provenanceMeta is the masthead's metadata list: the three pairs derived from
+// the Report's own provenance fields, then whatever else the report publishes.
+//
+// They are derived rather than written by each report for the same reason the
+// fields exist (R-7.12): the page and the CSV bundle's provenance block are
+// then two views of one set of values and cannot disagree. A report that
+// writes its own "Metric" pair gets it listed once, because report.js drops a
+// masthead pair whose term it has already emitted.
+func provenanceMeta(r Report) []MetaPair {
+	meta := []MetaPair{
+		{Term: "Reporting month", Value: r.Month},
+		{Term: "Metric", Value: r.Metric},
+		{Term: "Generated", Value: r.GeneratedAt},
+	}
+	return append(meta, r.Meta...)
 }
 
 // brandTag is the footer's command line, so a reader can regenerate the report.
