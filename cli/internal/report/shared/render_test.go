@@ -97,6 +97,16 @@ func region(t *testing.T, doc, open, closing string) string {
 	return rest[:end+len(closing)]
 }
 
+// markup returns the document with the contents of <style> and <script>
+// stripped, leaving the tags. An assertion about what the templates emitted
+// has to look at markup alone: the behaviour layer necessarily names the very
+// attributes and ids the markup carries — data-cap, role="tab", source-data —
+// and a bare strings.Contains over the whole document would find the script's
+// mention of a thing and call it the thing.
+func markup(doc string) string {
+	return string(stripStyleAndScriptContents([]byte(doc)))
+}
+
 var (
 	hrefRE       = regexp.MustCompile(`href="([^"]*)"`)
 	idAttrRE     = regexp.MustCompile(`\bid="([^"]*)"`)
@@ -204,7 +214,7 @@ func TestDocumentOrderWithProvenanceAndScopes(t *testing.T) {
 
 // TestSingleScopeOmitsTabStrip covers R-2.8 and the tablist half of R-10.2.
 func TestSingleScopeOmitsTabStrip(t *testing.T) {
-	single := renderString(t, singlePanelReport())
+	single := markup(renderString(t, singlePanelReport()))
 	if n := strings.Count(single, `role="tablist"`); n != 0 {
 		t.Errorf("single-scope report emitted %d tablists, want 0 (R-2.8)", n)
 	}
@@ -212,7 +222,7 @@ func TestSingleScopeOmitsTabStrip(t *testing.T) {
 		t.Errorf("single-scope report emitted %d tabs, want 0 (R-2.8)", n)
 	}
 
-	multi := renderString(t, twoPanelReport())
+	multi := markup(renderString(t, twoPanelReport()))
 	if n := strings.Count(multi, `role="tablist"`); n != 1 {
 		t.Errorf("two-scope report emitted %d tablists, want 1 (R-10.2)", n)
 	}
@@ -529,7 +539,7 @@ func TestSourceDataIsEscaped(t *testing.T) {
 	}
 
 	// No source data, no element.
-	if doc := renderString(t, singlePanelReport()); strings.Contains(doc, "source-data") {
+	if doc := markup(renderString(t, singlePanelReport())); strings.Contains(doc, "source-data") {
 		t.Error("an empty SourceJSON rendered an empty data block")
 	}
 }

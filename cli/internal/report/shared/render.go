@@ -169,6 +169,7 @@ func newShellVM(r Report) shellVM {
 		Multi:      multi,
 		Footnotes:  append([]string(nil), r.Footnotes...),
 		CSS:        InlineCSS(),
+		JS:         InlineJS(),
 		SourceJSON: escapeSourceJSON(r.SourceJSON),
 	}
 

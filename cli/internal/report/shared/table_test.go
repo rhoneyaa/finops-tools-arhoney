@@ -553,7 +553,7 @@ func TestRowCapIsNotTruncation(t *testing.T) {
 
 // TestRowCapZeroEmitsNoCap covers the "0 = never cap" half of R-6.6.
 func TestRowCapZeroEmitsNoCap(t *testing.T) {
-	doc := renderTable(t, twoColTable())
+	doc := markup(renderTable(t, twoColTable()))
 	if strings.Contains(doc, "data-cap") {
 		t.Errorf("RowCap 0 still emitted data-cap:\n%s", divBlock(t, doc, `<div class="tw"`))
 	}

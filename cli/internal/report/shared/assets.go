@@ -9,12 +9,19 @@ import (
 	"sync"
 )
 
-//go:embed assets/tokens.css assets/report.css assets/fonts/*.woff2
+// The files are named one by one rather than matched by assets/*: a glob
+// would embed assets/report.test.js into every shipped binary, and nothing in
+// the binary needs it. The Node test runs against the file on disk.
+//
+//go:embed assets/tokens.css assets/report.css assets/report.js assets/fonts/*.woff2
 var assetFS embed.FS
 
 var (
 	inlineCSS     template.CSS
 	inlineCSSOnce sync.Once
+
+	inlineJS     template.JS
+	inlineJSOnce sync.Once
 )
 
 // InlineCSS returns the complete stylesheet for embedding in <style> elements.
@@ -78,4 +85,23 @@ func InlineCSS() template.CSS {
 	})
 
 	return inlineCSS
+}
+
+// InlineJS returns the behaviour layer for embedding in the single <script>
+// element (R-3.1). The result is computed once and cached.
+//
+// The script enhances markup that is already complete: it sorts, filters,
+// caps, switches scope panels and exports, and it renders nothing (R-2.11,
+// R-2.12). A report served with JavaScript disabled loses the tabs and the
+// controls and keeps every section, row and figure.
+func InlineJS() template.JS {
+	inlineJSOnce.Do(func() {
+		js, err := assetFS.ReadFile("assets/report.js")
+		if err != nil {
+			panic("failed to read report.js: " + err.Error())
+		}
+		inlineJS = template.JS(js) //nolint:gosec // a vendored asset, not user input
+	})
+
+	return inlineJS
 }
