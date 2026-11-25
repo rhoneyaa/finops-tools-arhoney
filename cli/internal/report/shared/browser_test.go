@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,7 +167,6 @@ func bigTable() Table {
 
 		amount := Num(sfmt.Amount(r.amount))
 		share := ShareBarCell(r.amount, total, sfmt.Pct(r.amount/total*100, 1))
-		share.Class = "n"
 		if r.absent {
 			amount = Num(sfmt.Absent)
 			share = Num(sfmt.Absent)
@@ -542,6 +542,31 @@ type probeResults struct {
 		CaptionID       string `json:"captionId"`
 	} `json:"caption"`
 
+	Why struct {
+		Found                     bool   `json:"found"`
+		Count                     int    `json:"count"`
+		Title                     string `json:"title"`
+		DescribedBy               string `json:"describedby"`
+		PopID                     string `json:"popId"`
+		PopPosition               string `json:"popPosition"`
+		PopWidth                  string `json:"popWidth"`
+		WrapDisplay               string `json:"wrapDisplay"`
+		HiddenOnLoad              bool   `json:"hiddenOnLoad"`
+		ExpandedOnLoad            string `json:"expandedOnLoad"`
+		HiddenAfterClick          bool   `json:"hiddenAfterClick"`
+		ExpandedAfterClick        string `json:"expandedAfterClick"`
+		DisplayAfterClick         string `json:"displayAfterClick"`
+		TextAfterClick            string `json:"textAfterClick"`
+		HiddenAfterSecondClick    bool   `json:"hiddenAfterSecondClick"`
+		ExpandedAfterSecondClick  string `json:"expandedAfterSecondClick"`
+		Focused                   bool   `json:"focused"`
+		HiddenAfterFocus          bool   `json:"hiddenAfterFocus"`
+		ExpandedAfterFocus        string `json:"expandedAfterFocus"`
+		HiddenAfterFocusThenClick bool   `json:"hiddenAfterFocusThenClick"`
+		HiddenAfterBlur           bool   `json:"hiddenAfterBlur"`
+		ExpandedAfterBlur         string `json:"expandedAfterBlur"`
+	} `json:"why"`
+
 	Sort struct {
 		ScrollBefore float64  `json:"scrollBefore"`
 		ScrollAfter  float64  `json:"scrollAfter"`
@@ -559,6 +584,14 @@ type probeResults struct {
 		SubParents   []string `json:"subParents"`
 		BodyRows     int      `json:"bodyRows"`
 	} `json:"sort"`
+
+	DateSort struct {
+		Before   []string `json:"before"`
+		Asc      []string `json:"asc"`
+		Desc     []string `json:"desc"`
+		AscAria  string   `json:"ascAria"`
+		DescAria string   `json:"descAria"`
+	} `json:"dateSort"`
 
 	Twist struct {
 		Before string `json:"before"`
@@ -780,9 +813,11 @@ func assertRuntime(t *testing.T, p probeResults) {
 	}
 
 	assertCap(t, p)
+	assertWhyPopover(t, p)
 	assertStickyHead(t, p)
 	assertRowCounts(t, p)
 	assertSort(t, p)
+	assertDateSort(t, p)
 	assertFilter(t, p)
 	assertExports(t, p)
 	assertCopy(t, p)
@@ -849,6 +884,91 @@ func assertRowBoundary(t *testing.T, label string, f frameFacts) {
 	if f.FullyShown == nil || *f.FullyShown != browserCap {
 		t.Errorf("%s: %q shows %v whole rows above the fold, want %d",
 			label, f.ID, derefInt(f.FullyShown), browserCap)
+	}
+}
+
+// assertWhyPopover covers 4.23: the KPI ? opens on click and on focus, not
+// only on hover, and carries no title attribute (R-10.8).
+//
+// It is the assertion the plan's Task 11 table dropped, and dropping it is how
+// a dead control survived eleven reviews: the static gate, checkTitleOnWhyButton,
+// only asks whether the button has a title, so removing the tooltip and never
+// building the replacement reads green.
+//
+// Mutation: delete wireWhy's call from init() and the click and focus
+// assertions fail; drop localPopoverCSS and the position/width/display ones do.
+func assertWhyPopover(t *testing.T, p probeResults) {
+	t.Helper()
+	w := p.Why
+
+	if !w.Found {
+		t.Fatalf("4.23 (R-10.8): no .kpi .why button with a .pop sibling in the report")
+	}
+	if w.Count != 2 {
+		t.Errorf("4.23 (R-10.8): %d provenance buttons, want 2 (the fixture sets Why on both KPIs)", w.Count)
+	}
+	if w.Title != "" {
+		t.Errorf("4.23 (R-10.8): the ? carries title=%q; a title never opens on a tap", w.Title)
+	}
+	if w.DescribedBy == "" || w.DescribedBy != w.PopID {
+		t.Errorf("4.23 (R-10.8): aria-describedby=%q does not point at the popover id %q", w.DescribedBy, w.PopID)
+	}
+
+	// The stylesheet half, measured in the browser: without the local rules a
+	// .pop computes to position:static and the box is never laid out as a
+	// popover at all.
+	if w.PopPosition != "absolute" {
+		t.Errorf("4.23 (R-10.8): .pop computes position:%s, want absolute — the popover rules are not in the document", w.PopPosition)
+	}
+	if w.PopWidth != "248px" {
+		t.Errorf("4.23 (R-10.8): .pop computes width:%s, want 248px", w.PopWidth)
+	}
+	// The rule says inline-flex and the computed value is flex: .k-label is a
+	// flex container, and a flex item's display is blockified. Without the
+	// rule the span would compute to block, so the two states are still
+	// distinguishable — which is what this is for.
+	if w.WrapDisplay != "flex" && w.WrapDisplay != "inline-flex" {
+		t.Errorf("4.23 (R-10.8): .whywrap computes display:%s, want flex (inline-flex, blockified as a flex item)", w.WrapDisplay)
+	}
+
+	// Closed on load, and nothing claims otherwise.
+	if !w.HiddenOnLoad || w.ExpandedOnLoad != "false" {
+		t.Errorf("4.23 (R-10.8): on load the popover is hidden=%v aria-expanded=%q, want true/\"false\"",
+			w.HiddenOnLoad, w.ExpandedOnLoad)
+	}
+
+	// A click opens it — the path a tap takes, and the one a title attribute
+	// cannot serve.
+	if w.HiddenAfterClick || w.ExpandedAfterClick != "true" {
+		t.Errorf("4.23 (R-10.8): after a click the popover is hidden=%v aria-expanded=%q, want false/\"true\"",
+			w.HiddenAfterClick, w.ExpandedAfterClick)
+	}
+	if w.DisplayAfterClick == "none" {
+		t.Errorf("4.23 (R-10.8): the popover computes display:none after a click, so nothing is on screen")
+	}
+	if w.TextAfterClick == "" {
+		t.Errorf("4.23 (R-6.4): the open popover carries no provenance sentence")
+	}
+	if !w.HiddenAfterSecondClick || w.ExpandedAfterSecondClick != "false" {
+		t.Errorf("4.23 (R-10.8): a second click left the popover hidden=%v aria-expanded=%q, want true/\"false\"",
+			w.HiddenAfterSecondClick, w.ExpandedAfterSecondClick)
+	}
+
+	// Focus opens it, because a keyboard reader never clicks.
+	if !w.Focused {
+		t.Fatalf("4.23 (R-10.8): the probe could not focus the ?, so the focus path was never exercised")
+	}
+	if w.HiddenAfterFocus || w.ExpandedAfterFocus != "true" {
+		t.Errorf("4.23 (R-10.8): after focus the popover is hidden=%v aria-expanded=%q, want false/\"true\"",
+			w.HiddenAfterFocus, w.ExpandedAfterFocus)
+	}
+	// A pointer press focuses before it clicks; the click must not undo it.
+	if w.HiddenAfterFocusThenClick {
+		t.Errorf("4.23 (R-10.8): the click following a focus closed the popover the focus had just opened")
+	}
+	if !w.HiddenAfterBlur || w.ExpandedAfterBlur != "false" {
+		t.Errorf("4.23 (R-10.8): after blur the popover is hidden=%v aria-expanded=%q, want true/\"false\"",
+			w.HiddenAfterBlur, w.ExpandedAfterBlur)
 	}
 }
 
@@ -970,6 +1090,37 @@ func assertSort(t *testing.T, p probeResults) {
 	if p.Twist.Before != "▸" || p.Twist.After != "▾" || !p.Twist.Open {
 		t.Errorf("R-6.13: the disclosure twisty went %q → %q (open=%v), want ▸ → ▾ (open=true)",
 			p.Twist.Before, p.Twist.After, p.Twist.Open)
+	}
+}
+
+// assertDateSort is the end of the chain Fix 4 repaired: numOf returns null
+// for an ISO date, so the comparator falls through to localeCompare and the
+// Date column sorts chronologically (formatting.md § 7).
+//
+// It is asserted here rather than only in the Node tests because null is not
+// the requirement — rows moving is. While numOf took parseFloat's numeric
+// prefix, every date in the column parsed as 2026, Array.sort is stable, and
+// the column's glyph and aria-sort flipped over rows that never moved.
+//
+// Mutation: restore parseFloat in numOf and Asc, Desc and Before are all the
+// same list.
+func assertDateSort(t *testing.T, p probeResults) {
+	t.Helper()
+	d := p.DateSort
+
+	if len(d.Asc) != 14 || len(d.Desc) != 14 {
+		t.Fatalf("formatting.md § 7: the probe read %d ascending and %d descending dates, want 14 of each",
+			len(d.Asc), len(d.Desc))
+	}
+	if d.AscAria != "ascending" || d.DescAria != "descending" {
+		t.Errorf("R-6.11: the Date header went aria-sort %q then %q", d.AscAria, d.DescAria)
+	}
+	if !sort.StringsAreSorted(d.Asc) {
+		t.Errorf("formatting.md § 7: the Date column is not chronological after an ascending sort: %v", d.Asc)
+	}
+	if !reversed(d.Asc, d.Desc) {
+		t.Errorf("formatting.md § 7: the Date column's second click did not reverse it — the comparator is a no-op\n asc:  %v\n desc: %v",
+			d.Asc, d.Desc)
 	}
 }
 
@@ -1218,11 +1369,15 @@ func assertBigCSV(t *testing.T, p probeResults) {
 		t.Errorf("4.16 (R-7.8): the rank badge leaked into the exported name; rows: %v", csvKeys(rows))
 	}
 
-	// 4.17 — a bar-only cell has no text; its value lives in data-x.
+	// 4.17 — a bar-only cell has no text; its value lives in data-x. It exports
+	// as "1" rather than the literal data-x "1.0" because BarOnlyCell carries
+	// class="n" (modules.md § Cell kinds), so the value goes through the
+	// numeric conversion like any other numeric cell (R-7.7). Drop the class
+	// from the constructor and this reads "1.0" again.
 	if r := csvRow(rows, browserBigRows[0].name); r == nil {
 		t.Errorf("4.17 (R-7.8): no CSV row for %q", browserBigRows[0].name)
-	} else if r[3] != "1.0" {
-		t.Errorf("4.17 (R-7.8): the bar-only cell exported as %q, want %q", r[3], "1.0")
+	} else if r[3] != "1" {
+		t.Errorf("4.17 (R-7.8): the bar-only cell exported as %q, want %q", r[3], "1")
 	}
 
 	// 4.27 — a cell that stayed text and begins with = is a formula to a

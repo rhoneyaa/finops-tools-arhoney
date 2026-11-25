@@ -350,12 +350,10 @@ func ouTable(items []cost.CostBreakdownItem, total float64, basis string) shared
 }
 
 // shareCell draws the share as a bar with its percentage in the <em> the
-// exporter reads. The numeric class is what makes the column sort and export
-// as a number (R-7.7, R-7.8).
+// exporter reads. ShareBarCell carries the numeric class itself, which is what
+// makes the column sort and export as a number (R-7.7, R-7.8).
 func shareCell(amount, total float64) shared.Cell {
-	c := shared.ShareBarCell(amount, total, shareText(amount, total))
-	c.Class = "n"
-	return c
+	return shared.ShareBarCell(amount, total, shareText(amount, total))
 }
 
 // shareText is the one place a share is computed. PercentOfTotal returns 0 for

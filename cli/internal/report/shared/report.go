@@ -225,7 +225,18 @@ func Validate(r Report) error {
 		// A Figure must carry a Table (R-6.17): every chart must be accompanied
 		// by a table carrying the same numbers, as the accessibility fallback
 		// and the required relief for any contrast warning.
-		if fig, ok := s.VM.(Figure); ok {
+		//
+		// A Figure may arrive by value or by pointer. html/template
+		// dereferences a *Figure and renders it exactly the same, so a report
+		// writing VM: &shared.Figure{…} would otherwise get neither the nil
+		// table check nor ValidateLineChart, and a chart with four series
+		// would render happily. The type switch is the whole of the
+		// difference, so it is made here rather than at every use.
+		fig, ok := s.VM.(Figure)
+		if p, isPtr := s.VM.(*Figure); isPtr && p != nil {
+			fig, ok = *p, true
+		}
+		if ok {
 			if fig.Table == nil {
 				errs = append(errs, fmt.Errorf("section %q Figure has nil Table (R-6.17)", s.ID))
 			}

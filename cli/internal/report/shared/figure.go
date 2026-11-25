@@ -31,6 +31,23 @@ type LegendItem struct {
 	Color string // a token reference, e.g. "var(--series-1)"
 }
 
+// SwatchStyle is the legend swatch's inline style.
+//
+// It is a method returning template.CSS rather than a value the template
+// interpolates, because html/template's CSS escaper rejects var(--series-1)
+// outright: style="background:{{.Color}}" renders background:ZgotmplZ and the
+// swatch loses its colour with nothing in the output to say why. A legend with
+// colourless swatches fails R-4.16 and R-10.7, and only on a chart with two or
+// more series, which is a shape the converted report does not have.
+//
+// Nothing is validated here on purpose, following Cell.HTML: a raw colour
+// arriving this way is caught by StaticChecks' own colour check, which reads
+// style attributes (R-1.1, R-4.1). Forcing a fallback token would turn a loud
+// failure into a quietly wrong colour.
+func (l LegendItem) SwatchStyle() template.CSS {
+	return template.CSS("background:" + l.Color) //nolint:gosec // a token reference; StaticChecks is the gate
+}
+
 // Tick is one y-axis tick mark.
 type Tick struct {
 	Value float64
@@ -270,23 +287,33 @@ func barWidthPx(value, max float64) float64 {
 // ShareBarCell returns a cell with a share bar: a horizontal bar with a label.
 // The <em> carries the label and is what the exporter reads (modules.md § Cell
 // kinds, Share bar row).
+//
+// Class is set here, not left to the caller. modules.md § Cell kinds specifies
+// <td class="n"> for every drawn cell kind, and the class is not decoration:
+// cellValue gates its numeric conversion on td.classList.contains('n'), so a
+// report that forgets the line exports its share column as the string "6.7%"
+// instead of 6.7 (R-7.7). Both call sites on this branch set it by hand, which
+// is a trap rather than a convention.
 func ShareBarCell(value, max float64, label string) Cell {
 	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i><em>%s</em></span>`,
 		barWidthPx(value, max), template.HTMLEscapeString(label))
 
 	return Cell{
-		HTML: template.HTML(html), //nolint:gosec // label is escaped
+		Class: "n",
+		HTML:  template.HTML(html), //nolint:gosec // label is escaped
 	}
 }
 
 // BarOnlyCell returns a cell with a bar and no text. The raw value goes into
 // data-x so a cell whose value is drawn rather than written can still export
-// (R-7.8).
+// (R-7.8). Class is "n" for the reason given on ShareBarCell: data-x is read
+// through cellValue's numeric branch, which the class is what opens.
 func BarOnlyCell(value, max float64) Cell {
 	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i></span>`,
 		barWidthPx(value, max))
 
 	return Cell{
+		Class: "n",
 		HTML:  template.HTML(html), //nolint:gosec // no user input
 		DataX: fmt.Sprintf("%.1f", value),
 	}
@@ -298,9 +325,12 @@ func BarOnlyCell(value, max float64) Cell {
 //
 // Sparklines carry no text and export as empty. That is correct where the
 // months are already columns in the same row (modules.md § Cell kinds).
+//
+// Class is "n" here too, for the reason given on ShareBarCell: the kind class
+// belongs to the kind, not to whoever remembers it at the call site.
 func SparklineCell(values []float64, p Polarity) Cell {
 	if len(values) == 0 {
-		return Cell{HTML: ""}
+		return Cell{Class: "n", HTML: ""}
 	}
 
 	const (
@@ -371,14 +401,15 @@ func SparklineCell(values []float64, p Polarity) Cell {
 
 	pathD := path.String()
 	if pathD == "" {
-		return Cell{HTML: ""}
+		return Cell{Class: "n", HTML: ""}
 	}
 
 	svg := fmt.Sprintf(`<svg viewBox="0 0 %d %d" width="%d" height="%d" style="display:inline-block;vertical-align:middle"><path d="%s" fill="none" stroke="%s" stroke-width="1.5"/></svg>`,
 		w, h, w, h, pathD, stroke)
 
 	return Cell{
-		HTML: template.HTML(svg), //nolint:gosec // built from tokens and computed values
+		Class: "n",
+		HTML:  template.HTML(svg), //nolint:gosec // built from tokens and computed values
 	}
 }
 

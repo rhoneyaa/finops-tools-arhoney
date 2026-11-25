@@ -26,7 +26,9 @@
     load: {},
     head: {},
     caption: {},
+    why: {},
     sort: {},
+    dateSort: {},
     twist: {},
     filter: {},
     copy: {},
@@ -205,6 +207,65 @@
     };
   }
 
+  /* 4.23 — the KPI provenance popover opens on click and on focus, not only
+     on hover, and carries no title attribute (R-10.8).
+
+     Hover cannot be synthesised: :hover follows the real cursor and no
+     dispatched event moves it. What is checked here instead is that the rules
+     carrying the hover half are in the document at all — a .pop that computes
+     to position:static is a .pop the stylesheet never styled, which is exactly
+     the state this report shipped in. The hover selector itself is asserted as
+     text by TestWhyPopoverHasBothHalves. */
+  function collectWhy() {
+    R.stage = 'why';
+    var b = q('.kpi .why');
+    if (!b) { R.why = { found: false }; return; }
+    var pop = q('.pop', b.parentNode);
+    if (!pop) { R.why = { found: false, button: true }; return; }
+
+    var cs = getComputedStyle(pop), wrapCS = getComputedStyle(b.parentNode);
+    R.why = {
+      found: true,
+      count: qa('.why').length,
+      title: b.getAttribute('title') || '',
+      describedby: b.getAttribute('aria-describedby') || '',
+      popId: pop.id,
+      // The stylesheet half, measured rather than read off the text.
+      popPosition: cs.position,
+      popWidth: cs.width,
+      wrapDisplay: wrapCS.display,
+      hiddenOnLoad: pop.hasAttribute('hidden'),
+      expandedOnLoad: b.getAttribute('aria-expanded')
+    };
+
+    // A click opens it. .click() dispatches without focusing, which is the
+    // path a tap takes.
+    b.click();
+    R.why.hiddenAfterClick = pop.hasAttribute('hidden');
+    R.why.expandedAfterClick = b.getAttribute('aria-expanded');
+    R.why.displayAfterClick = getComputedStyle(pop).display;
+    R.why.textAfterClick = txt(pop);
+
+    // And a second click closes it again.
+    b.click();
+    R.why.hiddenAfterSecondClick = pop.hasAttribute('hidden');
+    R.why.expandedAfterSecondClick = b.getAttribute('aria-expanded');
+
+    // Focus opens it: the keyboard reader never clicks.
+    b.focus();
+    R.why.focused = document.activeElement === b;
+    R.why.hiddenAfterFocus = pop.hasAttribute('hidden');
+    R.why.expandedAfterFocus = b.getAttribute('aria-expanded');
+
+    // The click that follows a focus must not close what the focus opened.
+    b.click();
+    R.why.hiddenAfterFocusThenClick = pop.hasAttribute('hidden');
+
+    b.blur();
+    R.why.hiddenAfterBlur = pop.hasAttribute('hidden');
+    R.why.expandedAfterBlur = b.getAttribute('aria-expanded');
+  }
+
   /* Exports are taken before anything is sorted or filtered, so the CSV and
      the clipboard are the table as Go emitted it. */
   function collectExports() {
@@ -285,6 +346,29 @@
     R.twist.after = txt(twist);
     R.twist.open = !!twist.closest('tr') && twist.closest('tr').classList.contains('on');
     twist.click();
+  }
+
+  /* A text column's sort, run on the daily table's Date column.
+   *
+   * numOf must return null for an ISO date, so the comparator falls through
+   * to localeCompare (formatting.md § 7). While it returned parseFloat's
+   * numeric prefix every date in the column parsed as its year — one value
+   * for every row — and because Array.sort is stable the rows never moved in
+   * either direction, with the glyph and aria-sort flipping as if they had. */
+  function collectDateSort() {
+    R.stage = 'dateSort';
+    var tbl = q('#daily table.t');
+    var th = tbl.tHead.rows[0].cells[0];
+    function dates() {
+      return dataRows(tbl.tBodies[0]).map(function (r) { return cellText(r.cells[0]); });
+    }
+    R.dateSort.before = dates();
+    th.click();
+    R.dateSort.asc = dates();
+    R.dateSort.ascAria = th.getAttribute('aria-sort');
+    th.click();
+    R.dateSort.desc = dates();
+    R.dateSort.descAria = th.getAttribute('aria-sort');
   }
 
   function filterBar(tableId) {
@@ -404,8 +488,10 @@
       await tick();
 
       collectLoad();
+      collectWhy();
       collectExports();
       collectSort();
+      collectDateSort();
       await collectFilter();
       await collectScopes();
       await collectPrint();
