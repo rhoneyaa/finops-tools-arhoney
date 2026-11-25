@@ -65,7 +65,7 @@ func costsReport(r corereport.CostsReport) (shared.Report, error) {
 	// total row and the service table's total row are all this string, so two
 	// sections showing the total cannot disagree.
 	total := r.Total
-	totalText := sfmt.USD(total)
+	totalText := sfmt.Amount(total)
 
 	window := costsWindow(r)
 	basis := metricLabel(r.Metric)
@@ -172,7 +172,7 @@ func costsKPIs(r corereport.CostsReport, total float64, totalText, basis, window
 	dailyAverage := ""
 	daysSub := ""
 	if days > 0 {
-		dailyAverage = sfmt.USD(total / float64(days))
+		dailyAverage = sfmt.Amount(total / float64(days))
 		daysSub = sfmt.Count(float64(days)) + " days"
 	}
 
@@ -304,7 +304,7 @@ func rankedTable(id, keyHead, noun, caption string, rows []costsRow, total float
 	for _, row := range rows {
 		t.Rows = append(t.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(row.key),
-			shared.Num(sfmt.USD(row.amount)),
+			shared.Num(sfmt.Amount(row.amount)),
 			shareCell(row.amount, total),
 		}})
 	}
@@ -330,14 +330,19 @@ func ouTable(items []cost.CostBreakdownItem, total float64, basis string) shared
 		},
 		Caption: basis + " by organizational unit, in tree order. " +
 			"Each amount includes the unit's children, so the shares overlap.",
-		Zebra:  true,
-		Filter: &shared.Filter{Placeholder: "Filter units…", Noun: "units"},
+		Zebra: true,
+		// The header note promises tree order and the Parent column only
+		// reads correctly in it, so the table does not sort: one click on
+		// Amount would destroy the hierarchy and leave the note untrue
+		// (R-6.13, R-8.1).
+		Unsortable: true,
+		Filter:     &shared.Filter{Placeholder: "Filter units…", Noun: "units"},
 	}
 	for _, row := range ouTreeRows(items) {
 		t.Rows = append(t.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(row.key),
 			shared.Quiet(row.parent),
-			shared.Num(sfmt.USD(row.amount)),
+			shared.Num(sfmt.Amount(row.amount)),
 			shareCell(row.amount, total),
 		}})
 	}
@@ -377,7 +382,7 @@ func dailyFigure(items []cost.DailyCostItem, window, basis string) shared.Figure
 	for _, item := range items {
 		table.Rows = append(table.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(item.Date),
-			shared.Num(sfmt.USD(item.Amount)),
+			shared.Num(sfmt.Amount(item.Amount)),
 		}})
 		values = append(values, item.Amount)
 	}
@@ -385,7 +390,7 @@ func dailyFigure(items []cost.DailyCostItem, window, basis string) shared.Figure
 	title := "Daily " + strings.ToLower(basis)
 	fig := shared.Figure{
 		Title: title,
-		Cap:   "The y-axis starts at zero.",
+		Cap:   axisCap(values),
 		Table: &table,
 	}
 	if len(values) == 0 {
@@ -398,7 +403,7 @@ func dailyFigure(items []cost.DailyCostItem, window, basis string) shared.Figure
 		Series: []shared.Series{{
 			Label:  "Daily cost",
 			Values: values,
-			EndRaw: sfmt.USD(values[len(values)-1]),
+			EndRaw: sfmt.Amount(values[len(values)-1]),
 		}},
 		YTicks: dailyTicks(values),
 		Zero:   true,
@@ -424,27 +429,63 @@ func dailyXLabels(items []cost.DailyCostItem) []string {
 	return labels
 }
 
-// dailyTicks spans the data's own domain from zero, so every tick lands inside
-// the plot area. A series with no positive value gets one tick: five ticks all
-// reading $0 at the same height is noise, not an axis.
-func dailyTicks(values []float64) []shared.Tick {
-	max := 0.0
+// dailyBounds is the chart's y-domain: zero to the highest value, extended
+// below zero when a day is negative.
+//
+// Cost Explorer returns refunds and credits unfiltered, so a negative day is
+// ordinary data. Zero on the LineChart means "include zero", not "clamp to
+// zero", and the domain has to span the lowest value or the point plots
+// outside the plot box — which the SVG draws anyway, because it is rendered
+// with overflow:visible.
+func dailyBounds(values []float64) (low, high float64) {
 	for _, v := range values {
-		if v > max {
-			max = v
+		if v < low {
+			low = v
+		}
+		if v > high {
+			high = v
 		}
 	}
-	if max <= 0 {
-		return []shared.Tick{{Value: 0, Label: sfmt.Money(0)}}
+	return low, high
+}
+
+// dailyTicks puts a tick on zero and spans whatever side of it the data uses,
+// so every tick lands inside the plot area. A series that is entirely zero
+// gets one tick: five ticks all reading $0 at the same height is noise, not
+// an axis.
+func dailyTicks(values []float64) []shared.Tick {
+	low, high := dailyBounds(values)
+
+	ticks := []shared.Tick{{Value: 0, Label: sfmt.AmountCompact(0)}}
+	if high > 0 {
+		const steps = 4
+		for i := 1; i <= steps; i++ {
+			v := high * float64(i) / steps
+			ticks = append(ticks, shared.Tick{Value: v, Label: sfmt.AmountCompact(v)})
+		}
 	}
-	const steps = 4
-	ticks := make([]shared.Tick, 0, steps+1)
-	for i := 0; i <= steps; i++ {
-		v := max * float64(i) / steps
-		ticks = append(ticks, shared.Tick{Value: v, Label: sfmt.Money(v)})
+	if low < 0 {
+		const steps = 2
+		for i := 1; i <= steps; i++ {
+			v := low * float64(i) / steps
+			ticks = append(ticks, shared.Tick{Value: v, Label: sfmt.AmountCompact(v)})
+		}
 	}
 	return ticks
 }
+
+// axisClause states what the y-axis actually does, which stops being "starts
+// at zero" the moment a refund puts a day below the baseline (R-8.3). The
+// figure's caption and the footnote are both built from it, so the page
+// cannot describe the axis two ways (R-4.17, R-8.7).
+func axisClause(values []float64) string {
+	if low, _ := dailyBounds(values); low < 0 {
+		return "y-axis includes zero; a day below it is a net credit or refund"
+	}
+	return "y-axis starts at zero"
+}
+
+func axisCap(values []float64) string { return "The " + axisClause(values) + "." }
 
 // ── masthead, footnotes and small strings ───────────────────────────────────
 
@@ -468,9 +509,15 @@ func costsFootnotes(r corereport.CostsReport, basis, window string) []string {
 	if window != "" {
 		notes = append(notes, "Window: "+window+", inclusive of both dates.")
 	}
+
+	values := make([]float64, 0, len(r.Daily))
+	for _, item := range r.Daily {
+		values = append(values, item.Amount)
+	}
+
 	return append(notes,
 		"Generated "+formatGeneratedAt(r.GeneratedAt)+".",
-		"The daily chart's y-axis starts at zero.",
+		"The daily chart's "+axisClause(values)+".",
 	)
 }
 

@@ -42,33 +42,34 @@ func StaticChecks(doc []byte) []string {
 // The strip handles both <style>...</style> and <script>...</script>, as well
 // as <script type="...">...</script>. It preserves the opening and closing tags
 // so the element-count check still sees them.
+//
+// The replacement builds a new slice rather than appending to the match.
+// ReplaceAllFunc hands the callback a sub-slice of the document whose capacity
+// runs on into the rest of it, so append(match[:n], "</style>"...) writes over
+// the bytes that follow the element — in the caller's own buffer. A checker
+// that corrupts the document it was asked to check is worse than no checker:
+// the caller renders once, verifies, and then writes out something else.
 func stripStyleAndScriptContents(doc []byte) []byte {
+	keepOpeningTag := func(closing string) func([]byte) []byte {
+		return func(match []byte) []byte {
+			openEnd := bytes.IndexByte(match, '>')
+			if openEnd == -1 {
+				return match
+			}
+			out := make([]byte, 0, openEnd+1+len(closing))
+			out = append(out, match[:openEnd+1]...)
+			return append(out, closing...)
+		}
+	}
+
 	// Strip <style>contents</style> → <style></style>
 	styleRE := regexp.MustCompile(`(?s)<style[^>]*>.*?</style>`)
-	stripped := styleRE.ReplaceAllFunc(doc, func(match []byte) []byte {
-		// Find the end of the opening tag
-		openEnd := bytes.IndexByte(match, '>')
-		if openEnd == -1 {
-			return match
-		}
-		// Return opening tag + closing tag with contents removed
-		return append(match[:openEnd+1], []byte("</style>")...)
-	})
+	stripped := styleRE.ReplaceAllFunc(doc, keepOpeningTag("</style>"))
 
 	// Strip <script>contents</script> → <script></script>
 	// and <script type="...">contents</script> → <script type="..."></script>
 	scriptRE := regexp.MustCompile(`(?s)<script[^>]*>.*?</script>`)
-	stripped = scriptRE.ReplaceAllFunc(stripped, func(match []byte) []byte {
-		// Find the end of the opening tag
-		openEnd := bytes.IndexByte(match, '>')
-		if openEnd == -1 {
-			return match
-		}
-		// Return opening tag + closing tag with contents removed
-		return append(match[:openEnd+1], []byte("</script>")...)
-	})
-
-	return stripped
+	return scriptRE.ReplaceAllFunc(stripped, keepOpeningTag("</script>"))
 }
 
 // checkCharsetInFirst1KB verifies that charset=utf-8 appears in the first 1024

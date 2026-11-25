@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/openshift-online/finops-tools/cli/internal/report/shared"
+	sfmt "github.com/openshift-online/finops-tools/cli/internal/report/shared/format"
 	"github.com/openshift-online/finops-tools/core/cost"
 	corereport "github.com/openshift-online/finops-tools/core/report"
 )
@@ -575,4 +578,104 @@ func between(s, open, close string) string {
 		return ""
 	}
 	return rest[:j]
+}
+
+// TestCostsKeepsTheSignOnNegativeAmounts covers the one trap formatting.md
+// § 3.1 hands to review by name. Cost Explorer applies no RECORD_TYPE filter
+// anywhere in core/cost, so refunds, credits and Savings Plans negations
+// reach the renderer in an ordinary per-service breakdown. USD is
+// magnitude-only: routed through it, a −$120 refund printed as $120 beside a
+// share of −12.0%, a row contradicting itself.
+func TestCostsKeepsTheSignOnNegativeAmounts(t *testing.T) {
+	r := costsFixture()
+	r.ByService = append(r.ByService, cost.CostBreakdownItem{Service: "Refund", Amount: -120})
+	r.Daily = append(r.Daily, cost.DailyCostItem{Date: "2026-05-25", Amount: -50})
+
+	doc := mustCostsReport(t, r)
+	tbl := sectionTable(t, doc, "s-service")
+
+	var found bool
+	for _, row := range tbl.Rows {
+		if row.Cells[0].Text != "Refund" {
+			continue
+		}
+		found = true
+		amount, share := row.Cells[1].Text, string(row.Cells[2].HTML)
+		if amount != "−$120" {
+			t.Errorf("refund amount = %q, want −$120", amount)
+		}
+		// The two columns are the same quantity seen two ways; they cannot
+		// disagree about its sign.
+		if strings.Contains(amount, sfmt.Minus) != strings.Contains(share, sfmt.Minus) {
+			t.Errorf("amount %q and share %q disagree in sign", amount, share)
+		}
+	}
+	if !found {
+		t.Fatal("the refund row is missing from the service table")
+	}
+
+	// The daily table and the chart's direct label carry the sign too.
+	if last := sectionTable(t, doc, "s-daily").Rows[3].Cells[1].Text; last != "−$50" {
+		t.Errorf("negative daily amount = %q, want −$50", last)
+	}
+	fig := findSection(t, doc, "s-daily").VM.(shared.Figure)
+	if fig.Chart.Series[0].EndRaw != "−$50" {
+		t.Errorf("chart end label = %q, want −$50", fig.Chart.Series[0].EndRaw)
+	}
+
+	var buf bytes.Buffer
+	if err := shared.Render(&buf, doc); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	body := between(buf.String(), "<main>", "</main>")
+
+	// A bar cannot have negative length.
+	if strings.Contains(body, "width:-") {
+		t.Error("a negative share drew a negative-width bar")
+	}
+	// Every marker stays inside the plot box: the SVG is overflow:visible, so
+	// a point below a clamped baseline would draw over the page.
+	for _, m := range regexp.MustCompile(`cy="([-0-9.]+)"`).FindAllStringSubmatch(body, -1) {
+		cy, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("unparseable cy %q", m[1])
+		}
+		if cy < 20 || cy > 360 {
+			t.Errorf("a daily marker at cy=%v is outside the plot box", cy)
+		}
+	}
+	// And the page says what the axis actually does (R-4.17, R-8.3).
+	if !strings.Contains(strings.Join(doc.Footnotes, "\n"), "includes zero") {
+		t.Errorf("footnotes still claim the axis starts at zero:\n%v", doc.Footnotes)
+	}
+	if v := shared.StaticChecks(buf.Bytes()); len(v) != 0 {
+		t.Errorf("StaticChecks: %v", v)
+	}
+
+	// A refund changes no figure between two renders of one fixture (R-3.6).
+	var again bytes.Buffer
+	if err := shared.Render(&again, doc); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !bytes.Equal(buf.Bytes(), again.Bytes()) {
+		t.Error("two renders of the negative fixture differ")
+	}
+}
+
+// TestCostsOUTableDoesNotSort: the note says tree order and the Parent column
+// only reads correctly in it, so sorting is off (R-6.13, R-8.1).
+func TestCostsOUTableDoesNotSort(t *testing.T) {
+	doc := mustCostsReport(t, costsFixture())
+	if !sectionTable(t, doc, "s-ou").Unsortable {
+		t.Error("the OU table sorts, which destroys the tree order its note promises")
+	}
+
+	var buf bytes.Buffer
+	if err := shared.Render(&buf, doc); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	ou := between(buf.String(), `<div class="tw" id="cost-by-ou"`, "</table>")
+	if strings.Contains(ou, "data-sort") {
+		t.Error("the OU table's headers are still sortable in the markup")
+	}
 }
