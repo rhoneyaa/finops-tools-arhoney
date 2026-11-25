@@ -272,6 +272,161 @@ func TestKPIPopoverIDsAreUniqueWithinARow(t *testing.T) {
 	}
 }
 
+// TestKPIComparisonInSubLine verifies that the comparison (delta) renders in
+// the sub-line at 12.5px, not in .k-value at 34px (R-5.3). The delta goes
+// first, tone-wrapped, then ` · `, then Unit/Sub.
+func TestKPIComparisonInSubLine(t *testing.T) {
+	report := singlePanelReport()
+	report.Panels[0].Sections[0].Partial = "section_kpis"
+
+	t.Run("k-value contains only the value", func(t *testing.T) {
+		// Critical 1: k-value must not contain the delta. This is the regression
+		// guard that matters most — without it the delta drifts back into the
+		// value the next time someone edits the template.
+		c := NewComparison(150000, sfmt.SMoney)
+		report.Panels[0].Sections[0].VM = KPIRow{KPIs: []KPI{{
+			Label:      "Cost",
+			Value:      "$2.65M",
+			Sub:        "net amortized",
+			Comparison: &c,
+			Polarity:   HigherIsWorse,
+		}}}
+
+		doc := renderString(t, report)
+
+		// Extract just the k-value div
+		kValueRE := regexp.MustCompile(`<div class="k-value">([^<]*)</div>`)
+		matches := kValueRE.FindStringSubmatch(doc)
+		if len(matches) < 2 {
+			t.Fatalf("k-value div not found in document")
+		}
+		kValueContent := matches[1]
+
+		// k-value should contain ONLY the value, nothing else
+		if kValueContent != "$2.65M" {
+			t.Errorf("k-value contains %q, want exactly \"$2.65M\"", kValueContent)
+		}
+
+		// No tone spans should appear in k-value
+		kValueFull := matches[0]
+		if strings.Contains(kValueFull, `<span class="bad">`) {
+			t.Errorf("k-value contains tone span (bad): %s", kValueFull)
+		}
+		if strings.Contains(kValueFull, `<span class="good">`) {
+			t.Errorf("k-value contains tone span (good): %s", kValueFull)
+		}
+	})
+
+	t.Run("comparison with empty Unit and Sub renders k-sub", func(t *testing.T) {
+		// Critical 2: a KPI with a comparison but no Unit and no Sub must still
+		// render .k-sub containing the delta. This was a silent data loss.
+		c := NewComparison(5.0, sfmt.SCount)
+		report.Panels[0].Sections[0].VM = KPIRow{KPIs: []KPI{{
+			Label:      "Clusters",
+			Value:      "142",
+			Comparison: &c,
+			Polarity:   Neutral,
+			// Unit and Sub are both empty
+		}}}
+
+		doc := renderString(t, report)
+
+		// k-sub must be present
+		if !strings.Contains(doc, `<div class="k-sub">`) {
+			t.Error("k-sub div missing for KPI with comparison but no Unit/Sub")
+		}
+
+		// k-sub must contain the delta (may be HTML-encoded as &#43; for +)
+		if !strings.Contains(doc, "+5") && !strings.Contains(doc, "&#43;5") {
+			t.Errorf("k-sub does not contain the delta +5")
+		}
+	})
+
+	t.Run("comparison plus Sub renders delta first", func(t *testing.T) {
+		// Delta comes first, tone-wrapped, then ` · `, then the sub text.
+		c := NewComparison(2.5, func(v float64) string { return sfmt.SPct(v, 1) })
+		report.Panels[0].Sections[0].VM = KPIRow{KPIs: []KPI{{
+			Label:      "Coverage",
+			Value:      "91.3%",
+			Sub:        "of $2.59M on-demand eligible",
+			Comparison: &c,
+			Polarity:   HigherIsBetter,
+		}}}
+
+		doc := renderString(t, report)
+
+		// k-sub must be present
+		if !strings.Contains(doc, `<div class="k-sub">`) {
+			t.Error("k-sub div missing")
+		}
+
+		// Extract the region around k-sub for order checking
+		kSubIdx := strings.Index(doc, `<div class="k-sub">`)
+		if kSubIdx < 0 {
+			t.Fatal("k-sub not found")
+		}
+		// Get a reasonable substring that includes k-sub and its content
+		kSubRegion := doc[kSubIdx:min(kSubIdx+300, len(doc))]
+
+		// Should contain the delta value (might be +2.5% or &#43;2.5%)
+		if !strings.Contains(kSubRegion, "2.5%") {
+			t.Errorf("k-sub does not contain delta percentage: %s", kSubRegion)
+		}
+
+		// Should contain the sub text
+		if !strings.Contains(kSubRegion, "of $2.59M") {
+			t.Errorf("k-sub does not contain sub text: %s", kSubRegion)
+		}
+
+		// Order check: delta (2.5%) comes before "of $2.59M"
+		deltaIdx := strings.Index(kSubRegion, "2.5%")
+		subIdx := strings.Index(kSubRegion, "of $2.59M")
+		if deltaIdx < 0 || subIdx < 0 {
+			t.Fatalf("k-sub missing delta or sub text in region")
+		}
+		if deltaIdx > subIdx {
+			t.Errorf("delta appears after sub text in k-sub: %s", kSubRegion)
+		}
+
+		// Should have the separator
+		if !strings.Contains(kSubRegion, " · ") {
+			t.Errorf("k-sub missing separator between delta and sub: %s", kSubRegion)
+		}
+	})
+
+	t.Run("no comparison renders sub-line unchanged", func(t *testing.T) {
+		// A KPI with no comparison should render Unit and Sub as before.
+		report.Panels[0].Sections[0].VM = KPIRow{KPIs: []KPI{{
+			Label:    "Coverage",
+			Value:    "91.3%",
+			Unit:     "monthly",
+			Sub:      "of eligible spend",
+			Polarity: HigherIsBetter,
+			// Comparison is nil
+		}}}
+
+		doc := renderString(t, report)
+
+		kSubRE := regexp.MustCompile(`<div class="k-sub">([^<]*(?:<[^>]+>[^<]*)*)</div>`)
+		matches := kSubRE.FindStringSubmatch(doc)
+		if len(matches) < 2 {
+			t.Fatalf("k-sub div not found")
+		}
+		kSubContent := matches[1]
+
+		// Should contain: Unit · Sub, no delta
+		if !strings.Contains(kSubContent, "monthly") {
+			t.Errorf("k-sub missing Unit: %q", kSubContent)
+		}
+		if !strings.Contains(kSubContent, "of eligible spend") {
+			t.Errorf("k-sub missing Sub: %q", kSubContent)
+		}
+		if strings.Contains(kSubContent, "+") || strings.Contains(kSubContent, sfmt.Minus) {
+			t.Errorf("k-sub contains a sign (unexpected delta): %q", kSubContent)
+		}
+	})
+}
+
 // TestKPIRowPassesStaticChecks verifies that a report whose only section is a
 // KPIRow produces no StaticChecks violations.
 func TestKPIRowPassesStaticChecks(t *testing.T) {

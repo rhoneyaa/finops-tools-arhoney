@@ -25,14 +25,11 @@ whose labels differ only in case or punctuation cannot collide.
       </span>
 {{- end}}
     </div>
-    <div class="k-value">{{.DisplayValue}}
-{{- if .Comparison}}
-{{- if .ToneClass}} <span class="{{.ToneClass}}">{{.Comparison.Value}}</span>
-{{- else}} {{.Comparison.Value}}
-{{- end}}
-{{- end}}</div>
-{{- if or .Unit .Sub}}
-    <div class="k-sub">{{if .Unit}}{{.Unit}}{{if .Sub}} · {{end}}{{end}}{{.Sub}}</div>
+    <div class="k-value">{{.DisplayValue}}</div>
+{{- if or .Unit .Sub .Comparison}}
+    <div class="k-sub">
+{{- if .Comparison}}{{if .ToneClass}}<span class="{{.ToneClass}}">{{.Comparison.Value}}</span>{{else}}{{.Comparison.Value}}{{end}}{{if or .Unit .Sub}} · {{end}}{{end}}
+{{- if .Unit}}{{.Unit}}{{if .Sub}} · {{end}}{{end}}{{.Sub}}</div>
 {{- end}}
   </div>
 {{- end}}
