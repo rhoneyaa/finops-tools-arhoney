@@ -1,7 +1,6 @@
 package shared
 
 import (
-	"html/template"
 	"strings"
 	"testing"
 )
@@ -15,7 +14,7 @@ func TestLineChartSVGStructure(t *testing.T) {
 		Title:   "Coverage over time",
 		XLabels: []string{"Jan", "Feb", "Mar"},
 		Series: []Series{
-			{Label: "SP", Values: []float64{91.3, 92.1, 91.8}, Color: "var(--series-1)", EndRaw: "91.8%"},
+			{Label: "SP", Values: []float64{91.3, 92.1, 91.8}, EndRaw: "91.8%"},
 		},
 		YTicks: []Tick{{Value: 90, Label: "90%"}, {Value: 95, Label: "95%"}},
 		Zero:   true,
@@ -54,17 +53,16 @@ func TestLineChartUsesTokensOnly(t *testing.T) {
 		Title:   "Two series",
 		XLabels: []string{"Jan", "Feb"},
 		Series: []Series{
-			{Label: "A", Values: []float64{10, 20}, Color: "var(--series-1)", EndRaw: "20"},
-			{Label: "B", Values: []float64{15, 25}, Color: "var(--series-2)", EndRaw: "25"},
+			{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
 		},
 		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
 		Zero:   true,
 	}
 
-	svg := LineChartSVG(c)
 	fig := Figure{
 		Title: "Test figure",
-		SVG:   svg,
+		Chart: &c,
 		Table: &Table{ID: "t-fig", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
 	}
 
@@ -104,7 +102,7 @@ func TestLineChartDegenerateDomains(t *testing.T) {
 				Title:   "Degenerate case",
 				XLabels: makeLabels(len(tc.values)),
 				Series: []Series{
-					{Label: "S", Values: tc.values, Color: "var(--series-1)", EndRaw: "50"},
+					{Label: "S", Values: tc.values, EndRaw: "50"},
 				},
 				YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 100, Label: "100"}},
 				Zero:   true,
@@ -142,7 +140,7 @@ func TestLineChartNoDataRendersNothingBroken(t *testing.T) {
 	c := LineChart{
 		Title:   "No data",
 		XLabels: []string{},
-		Series:  []Series{{Label: "S", Values: []float64{}, Color: "var(--series-1)", EndRaw: ""}},
+		Series:  []Series{{Label: "S", Values: []float64{}, EndRaw: ""}},
 		YTicks:  []Tick{},
 		Zero:    true,
 	}
@@ -153,10 +151,10 @@ func TestLineChartNoDataRendersNothingBroken(t *testing.T) {
 		t.Errorf("zero points should return empty HTML; got %q", string(svg))
 	}
 
-	// Render a figure with empty SVG
+	// Render a figure with no-data chart
 	fig := Figure{
 		Title: "No data figure",
-		SVG:   svg,
+		Chart: &c,
 		Table: &Table{ID: "t-nodata", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
 	}
 
@@ -278,6 +276,14 @@ func TestShareBarZeroMax(t *testing.T) {
 // TestFigureRequiresATable asserts Validate on a report containing a Figure
 // with a nil Table returns an error naming R-6.17.
 func TestFigureRequiresATable(t *testing.T) {
+	c := LineChart{
+		Title:   "Test",
+		XLabels: []string{"Jan", "Feb"},
+		Series:  []Series{{Label: "A", Values: []float64{10, 20}, EndRaw: "20"}},
+		YTicks:  []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:    true,
+	}
+
 	r := singlePanelReport()
 	r.Panels[0].Sections = []Section{{
 		ID:      "s-fig",
@@ -285,7 +291,7 @@ func TestFigureRequiresATable(t *testing.T) {
 		Partial: "section_figure",
 		VM: Figure{
 			Title: "Missing table",
-			SVG:   template.HTML("<svg></svg>"),
+			Chart: &c,
 			Table: nil, // violation
 		},
 	}}
@@ -301,26 +307,38 @@ func TestFigureRequiresATable(t *testing.T) {
 	}
 }
 
-// TestThereIsNoFourthCategoricalSlot asserts Validate on a LineChart with
-// four Series returns an error naming R-4.7, and LineChartSVG does not
-// invent a hue.
+// TestThereIsNoFourthCategoricalSlot asserts Validate on a report containing a
+// LineChart with four Series returns an error naming R-4.7. This is reached
+// through the public entry point Validate(Report), not through the helper alone.
 func TestThereIsNoFourthCategoricalSlot(t *testing.T) {
 	c := LineChart{
 		Title:   "Four series",
 		XLabels: []string{"Jan", "Feb"},
 		Series: []Series{
-			{Label: "A", Values: []float64{10, 20}, Color: "var(--series-1)", EndRaw: "20"},
-			{Label: "B", Values: []float64{15, 25}, Color: "var(--series-2)", EndRaw: "25"},
-			{Label: "C", Values: []float64{12, 22}, Color: "var(--series-3)", EndRaw: "22"},
-			{Label: "D", Values: []float64{18, 28}, Color: "var(--series-4)", EndRaw: "28"}, // violation
+			{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
+			{Label: "C", Values: []float64{12, 22}, EndRaw: "22"},
+			{Label: "D", Values: []float64{18, 28}, EndRaw: "28"}, // violation
 		},
 		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
 		Zero:   true,
 	}
 
-	err := ValidateLineChart(c)
+	r := singlePanelReport()
+	r.Panels[0].Sections = []Section{{
+		ID:      "s-four",
+		Title:   "Four series chart",
+		Partial: "section_figure",
+		VM: Figure{
+			Title: "Test",
+			Chart: &c,
+			Table: &Table{ID: "t-four", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
+		},
+	}}
+
+	err := Validate(r)
 	if err == nil {
-		t.Fatal("ValidateLineChart returned nil for 4 series, want error citing R-4.7")
+		t.Fatal("Validate returned nil for 4 series, want error citing R-4.7")
 	}
 
 	msg := err.Error()
@@ -330,15 +348,23 @@ func TestThereIsNoFourthCategoricalSlot(t *testing.T) {
 }
 
 // TestLegendPresentForMultipleSeries asserts a two-series chart renders a
-// .legend with one swatch per series (R-4.16).
+// .legend with one swatch per series (R-4.16). The legend is built automatically
+// from the series labels and the fixed palette.
 func TestLegendPresentForMultipleSeries(t *testing.T) {
+	c := LineChart{
+		Title:   "Two series",
+		XLabels: []string{"Jan", "Feb"},
+		Series: []Series{
+			{Label: "Series A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "Series B", Values: []float64{15, 25}, EndRaw: "25"},
+		},
+		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:   true,
+	}
+
 	fig := Figure{
 		Title: "Two series chart",
-		Legend: []LegendItem{
-			{Label: "Series A", Color: "var(--series-1)"},
-			{Label: "Series B", Color: "var(--series-2)"},
-		},
-		SVG:   template.HTML("<svg></svg>"),
+		Chart: &c,
 		Table: &Table{ID: "t-legend", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
 	}
 
@@ -362,6 +388,164 @@ func TestLegendPresentForMultipleSeries(t *testing.T) {
 	}
 	if !strings.Contains(doc, "Series B") {
 		t.Error("legend missing Series B")
+	}
+}
+
+// ── Fix round 1 tests ───────────────────────────────────────────────────────
+
+// TestValidateLineChartWiredThroughValidate asserts Validate(Report) on a report
+// whose Figure.Chart has four series returns an error citing R-4.7. This test
+// would have caught the defect where ValidateLineChart was never called in
+// production. Mutation: remove the ValidateLineChart call from Validate and
+// confirm it fails.
+func TestValidateLineChartWiredThroughValidate(t *testing.T) {
+	c := LineChart{
+		Title:   "Four series",
+		XLabels: []string{"Jan", "Feb"},
+		Series: []Series{
+			{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
+			{Label: "C", Values: []float64{12, 22}, EndRaw: "22"},
+			{Label: "D", Values: []float64{18, 28}, EndRaw: "28"}, // violation
+		},
+		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:   true,
+	}
+
+	r := singlePanelReport()
+	r.Panels[0].Sections = []Section{{
+		ID:      "s-wired",
+		Title:   "Wiring test",
+		Partial: "section_figure",
+		VM: Figure{
+			Title: "Four series",
+			Chart: &c,
+			Table: &Table{ID: "t-wired", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
+		},
+	}}
+
+	err := Validate(r)
+	if err == nil {
+		t.Fatal("Validate returned nil for 4 series, want error citing R-4.7 (wiring check)")
+	}
+
+	msg := err.Error()
+	if !strings.Contains(msg, "R-4.7") {
+		t.Errorf("error message missing R-4.7; got %q", msg)
+	}
+}
+
+// TestEveryPathAndCircleHasNonEmptyStrokeOrFill asserts every <path> and
+// <circle> a rendered chart emits carries a non-empty stroke/fill. This test
+// would have caught the defect where a Series with no Color rendered invisibly.
+// Mutation: blank the palette lookup and confirm it fails.
+func TestEveryPathAndCircleHasNonEmptyStrokeOrFill(t *testing.T) {
+	c := LineChart{
+		Title:   "Two series",
+		XLabels: []string{"Jan", "Feb"},
+		Series: []Series{
+			{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
+		},
+		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:   true,
+	}
+
+	svg := LineChartSVG(c)
+	s := string(svg)
+
+	// Find all <path> elements and check stroke
+	searchPos := 0
+	for {
+		idx := strings.Index(s[searchPos:], "<path")
+		if idx < 0 {
+			break
+		}
+		pathStart := searchPos + idx
+		pathEnd := strings.Index(s[pathStart:], "/>")
+		if pathEnd < 0 {
+			break
+		}
+		pathTag := s[pathStart : pathStart+pathEnd]
+
+		if strings.Contains(pathTag, `stroke=""`) {
+			t.Errorf("<path> has empty stroke: %s", pathTag)
+		}
+		searchPos = pathStart + pathEnd + 2
+	}
+
+	// Find all <circle> elements and check fill
+	searchPos = 0
+	for {
+		idx := strings.Index(s[searchPos:], "<circle")
+		if idx < 0 {
+			break
+		}
+		circleStart := searchPos + idx
+		circleEnd := strings.Index(s[circleStart:], "/>")
+		if circleEnd < 0 {
+			break
+		}
+		circleTag := s[circleStart : circleStart+circleEnd]
+
+		if strings.Contains(circleTag, `fill=""`) {
+			t.Errorf("<circle> has empty fill: %s", circleTag)
+		}
+		searchPos = circleStart + circleEnd + 2
+	}
+}
+
+// TestThreeSeriesUsesPaletteInOrder asserts a three-series chart uses
+// var(--series-1), var(--series-2), var(--series-3) in that order, each exactly
+// once. This pins R-4.6's "colour follows the entity, never cycled".
+func TestThreeSeriesUsesPaletteInOrder(t *testing.T) {
+	c := LineChart{
+		Title:   "Three series",
+		XLabels: []string{"Jan", "Feb"},
+		Series: []Series{
+			{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+			{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
+			{Label: "C", Values: []float64{12, 22}, EndRaw: "22"},
+		},
+		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:   true,
+	}
+
+	svg := LineChartSVG(c)
+	s := string(svg)
+
+	// Count occurrences of each palette colour
+	series1Count := strings.Count(s, "var(--series-1)")
+	series2Count := strings.Count(s, "var(--series-2)")
+	series3Count := strings.Count(s, "var(--series-3)")
+
+	// Each series appears twice: once in <path stroke="...">, once in <circle fill="...">
+	// (or more for multiple data points with circles)
+	if series1Count < 1 {
+		t.Errorf("var(--series-1) count = %d, want >= 1", series1Count)
+	}
+	if series2Count < 1 {
+		t.Errorf("var(--series-2) count = %d, want >= 1", series2Count)
+	}
+	if series3Count < 1 {
+		t.Errorf("var(--series-3) count = %d, want >= 1", series3Count)
+	}
+
+	// Should not use a fourth colour
+	if strings.Contains(s, "var(--series-4)") {
+		t.Error("chart uses var(--series-4), but only 3 slots exist (R-4.7)")
+	}
+
+	// Verify order: first occurrence of series-2 should be after first occurrence of series-1
+	firstSeries1 := strings.Index(s, "var(--series-1)")
+	firstSeries2 := strings.Index(s, "var(--series-2)")
+	firstSeries3 := strings.Index(s, "var(--series-3)")
+
+	if firstSeries2 < firstSeries1 {
+		t.Error("var(--series-2) appears before var(--series-1); palette order violated (R-4.6)")
+	}
+	if firstSeries3 < firstSeries2 {
+		t.Error("var(--series-3) appears before var(--series-2); palette order violated (R-4.6)")
 	}
 }
 

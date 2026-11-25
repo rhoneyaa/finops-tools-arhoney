@@ -164,8 +164,20 @@ func Validate(r Report) error {
 		// A Figure must carry a Table (R-6.17): every chart must be accompanied
 		// by a table carrying the same numbers, as the accessibility fallback
 		// and the required relief for any contrast warning.
-		if fig, ok := s.VM.(Figure); ok && fig.Table == nil {
-			errs = append(errs, fmt.Errorf("section %q Figure has nil Table (R-6.17)", s.ID))
+		if fig, ok := s.VM.(Figure); ok {
+			if fig.Table == nil {
+				errs = append(errs, fmt.Errorf("section %q Figure has nil Table (R-6.17)", s.ID))
+			}
+			// Validate the LineChart if present. A nil Chart, or one whose series
+			// have no points, renders the table alone (the no-data path). This is
+			// what makes ValidateLineChart reachable: Validate(Report) can walk
+			// each Figure, see its Chart, and enforce R-4.7 (no fourth categorical
+			// slot).
+			if fig.Chart != nil {
+				if err := ValidateLineChart(*fig.Chart); err != nil {
+					errs = append(errs, fmt.Errorf("section %q %w", s.ID, err))
+				}
+			}
 		}
 	}
 

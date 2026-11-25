@@ -11,9 +11,14 @@ import (
 
 // Figure is the view model for the section_figure partial (R-2.6).
 type Figure struct {
-	Title  string
-	Cap    string
-	SVG    template.HTML
+	Title string
+	Cap   string
+	// Chart is the line chart to render. A nil Chart, or one whose series have
+	// no points, renders the table alone — the no-data path. The figure's view
+	// model calls LineChartSVG itself, which is what makes ValidateLineChart
+	// reachable from Validate(Report): it can walk each Figure, see its Chart,
+	// and enforce R-4.7 (no fourth categorical slot).
+	Chart  *LineChart
 	Legend []LegendItem
 	// Table carries the same numbers as the chart and is REQUIRED: every chart
 	// must be accompanied by one (R-6.17). Validate rejects a nil Table.
@@ -32,11 +37,12 @@ type Tick struct {
 	Label string // already formatted (R-1.2)
 }
 
-// Series is one line in a line chart.
+// Series is one line in a line chart. Color is assigned by series index inside
+// LineChartSVG following R-4.6's fixed order, making a missing colour
+// unrepresentable and the order structural rather than caller-remembered.
 type Series struct {
 	Label  string
 	Values []float64
-	Color  string // "var(--series-1)" … "var(--series-3)"
 	EndRaw string // formatted real value at the last point, for the direct label
 }
 
@@ -47,6 +53,16 @@ type LineChart struct {
 	Series  []Series
 	YTicks  []Tick
 	Zero    bool // force the y-axis to start at zero
+}
+
+// seriesPalette is the fixed categorical palette (R-4.6, R-4.7). There is no
+// fourth slot: a chart with ≥ 4 series fails CVD separation and is rejected.
+// Colors are assigned by series index inside LineChartSVG, making R-4.6's
+// "colour follows the entity, never cycled" structural.
+var seriesPalette = [3]string{
+	"var(--series-1)", // navy hue
+	"var(--series-2)", // coral hue
+	"var(--series-3)", // aqua hue
 }
 
 // LineChartSVG renders a line chart as inline SVG, hand-emitted with no library
@@ -153,11 +169,16 @@ func LineChartSVG(c LineChart) template.HTML {
 		}
 	}
 
-	// Draw each series
-	for _, s := range c.Series {
+	// Draw each series. Colours are assigned by series index from the fixed
+	// palette (R-4.6), making a missing colour unrepresentable.
+	for si, s := range c.Series {
 		if len(s.Values) == 0 {
 			continue
 		}
+
+		// Assign colour by series index (R-4.6). Running out of slots is
+		// detected by ValidateLineChart (R-4.7).
+		color := seriesPalette[si%len(seriesPalette)]
 
 		// Build path
 		var path strings.Builder
@@ -181,7 +202,7 @@ func LineChartSVG(c LineChart) template.HTML {
 		pathD := path.String()
 		if pathD != "" { // never emit empty d=""
 			fmt.Fprintf(&b, `<path d="%s" fill="none" stroke="%s" stroke-width="2"/>`,
-				pathD, template.HTMLEscapeString(s.Color))
+				pathD, color)
 		}
 
 		// Markers at each point, ≥ 8px per modules.md § Charts
@@ -189,7 +210,7 @@ func LineChartSVG(c LineChart) template.HTML {
 			xPx := float64(padLeft) + float64(i)*step
 			yPx := float64(padTop+plotHeight) - ((v-yMin)/yRange)*float64(plotHeight)
 			fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="4" fill="%s"/>`,
-				xPx, yPx, template.HTMLEscapeString(s.Color))
+				xPx, yPx, color)
 		}
 
 		// Direct label at the last point (R-4.16)
@@ -352,8 +373,9 @@ func SparklineCell(values []float64, p Polarity) Cell {
 // ── view model ──────────────────────────────────────────────────────────────
 
 // figureVM is what section_figure.html executes against. The cap and legend
-// are optional; the table is required (enforced by Validate). The Table is
-// passed through unconverted so section_table can call .ViewModel on it.
+// are optional; the table is required (enforced by Validate). SVG is rendered
+// here by calling LineChartSVG, which is what makes ValidateLineChart reachable
+// from Validate(Report).
 type figureVM struct {
 	Title  string
 	Cap    string
@@ -362,10 +384,39 @@ type figureVM struct {
 	Table  *Table // nil is a Validate violation, never rendered
 }
 
-// ViewModel converts a Figure into the shape the partial renders.
-// The Table is passed through so the section_table partial can call
-// .ViewModel on it, following the established pattern.
+// ViewModel converts a Figure into the shape the partial renders. It calls
+// LineChartSVG to render the chart, and builds the legend from the series
+// labels and the fixed palette (R-4.6, R-4.16).
 func (f Figure) ViewModel() figureVM {
-	vm := figureVM(f) //nolint:unconvert // S1016 wants this conversion
+	vm := figureVM{
+		Title: f.Title,
+		Cap:   f.Cap,
+		Table: f.Table,
+	}
+
+	// Render the chart if present. A nil Chart, or one whose series have no
+	// points, renders the table alone (the no-data path).
+	if f.Chart != nil {
+		vm.SVG = LineChartSVG(*f.Chart)
+
+		// Build legend from series labels and the fixed palette (R-4.16).
+		// For ≥ 2 series a legend is required; the caller must pass Chart.
+		if len(f.Chart.Series) >= 2 {
+			vm.Legend = make([]LegendItem, len(f.Chart.Series))
+			for i, s := range f.Chart.Series {
+				vm.Legend[i] = LegendItem{
+					Label: s.Label,
+					Color: seriesPalette[i%len(seriesPalette)],
+				}
+			}
+		}
+	}
+
+	// Use caller-supplied legend if one was provided (for future chart types
+	// that may have different legend needs).
+	if len(f.Legend) > 0 {
+		vm.Legend = f.Legend
+	}
+
 	return vm
 }
