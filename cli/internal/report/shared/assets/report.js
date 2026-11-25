@@ -67,6 +67,14 @@
   // already become one and must not be mangled. The number carve-out below
   // makes that true of the function itself and not only of its call site: the
   // value it skips is exactly what String(numOf(...)) produces.
+  //
+  // The two are not the same test, and the asymmetry is deliberate rather
+  // than overlooked. formatting.md § 7 note 3 keys the exemption on a cell
+  // *having been converted*; this keys it on a cell *looking* numeric, which
+  // is all a string[][] call site can see. The gap either way is a string
+  // that looks like a bare number but stayed text — harmless to leave
+  // unprefixed, since a spreadsheet reading it as a number is what the
+  // conversion would have produced anyway.
   function guard(v) {
     if (!/^[=+\-@\t\r]/.test(v)) return v;
     if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(v)) return v;
@@ -263,6 +271,13 @@
     return isNaN(n) ? 0 : n;
   }
 
+  // A body row that stands for data: not a disclosure row travelling with the
+  // row above it, not a pinned total. applyCap and refreshRows must agree on
+  // this, or the fold lands somewhere the row count does not describe.
+  function isDataRow(r) {
+    return !r.classList.contains('sub') && !r.classList.contains('tot');
+  }
+
   // cap is a ROW COUNT, not a pixel height: measure where the first hidden row
   // starts and cut there, so the fold always lands on a row boundary and a
   // table shorter than the cap is never clipped by a few pixels for nothing.
@@ -273,8 +288,15 @@
     // comes off first and is put back below.
     if (sc) { sc.style.maxHeight = ''; sc.removeAttribute('tabindex'); }
     if (!sc || !tbl || !rows || !tbl.tBodies.length) return;
+    // The !r.hidden term is a deliberate divergence from modules.md's own
+    // snippet, which filters on class alone. A filtered-out row has no box, so
+    // its getBoundingClientRect().top is 0; pick one as data[rows] and cut
+    // comes out negative and the cap is silently dropped, or — if the reader
+    // has scrolled the table top above the viewport — positive garbage. This
+    // matches refreshRows below, which has always respected r.hidden. Upstream
+    // defect, not drift.
     var data = Array.prototype.filter.call(tbl.tBodies[0].rows, function (r) {
-      return !r.classList.contains('sub') && !r.classList.contains('tot');
+      return isDataRow(r) && !r.hidden;
     });
     if (data.length <= rows) return; // nothing to hide
     var top = tbl.getBoundingClientRect().top;
@@ -292,7 +314,7 @@
     if (!out || !body) return;
     var total = 0, shown = 0;
     each(body.rows, function (r) {
-      if (r.classList.contains('sub') || r.classList.contains('tot')) return;
+      if (!isDataRow(r)) return;
       total++; if (!r.hidden) shown++;
     });
     var sc = host.querySelector('.ts');
@@ -633,7 +655,12 @@
   }
 
   /* Node test shim. report.test.js covers what can be decided without a
-     document; the DOM-driven half is Task 11's headless-Chrome harness. */
+     document; the DOM-driven half is Task 11's headless-Chrome harness.
+
+     cellValue and tableRows are exported but NOT covered by report.test.js:
+     both take DOM nodes, so Task 11 is where cellValue's data-x, .sb em and
+     strip branches (R-7.8) and tableRows' adapter half are exercised. Their
+     pure cores — cellText and gridRows — are covered here. */
   if (typeof module !== 'undefined') {
     module.exports = {
       numOf: numOf, csvCell: csvCell, guard: guard, cellText: cellText,

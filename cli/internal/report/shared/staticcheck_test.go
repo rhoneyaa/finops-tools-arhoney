@@ -323,3 +323,137 @@ func TestRawColourFiresOnCSSContexts(t *testing.T) {
 		})
 	}
 }
+
+// TestDuplicateIDsAreReported covers the duplicate-id check directly.
+//
+// Every scope panel is in the document at once (R-2.13), so the same section
+// repeated under each scope would collide on ids were they not namespaced.
+// sectionAnchorID namespaces section anchors; table ids and the caption ids
+// derived from them are not namespaced yet, and this check is what will fail
+// when a report first renders one table under two scopes.
+func TestDuplicateIDsAreReported(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want bool // want a violation
+	}{
+		{
+			name: "every id unique",
+			doc:  `<div id="a"></div><div id="b"></div><p id="c"></p>`,
+			want: false,
+		},
+		{
+			name: "one id used twice",
+			doc:  `<div id="t-account"></div><div id="t-account"></div>`,
+			want: true,
+		},
+		{
+			name: "the caption collision a shared table produces",
+			doc: `<div class="tw" id="t-account"><table aria-describedby="t-account-cap"></table></div>` +
+				`<p class="tcap" id="t-account-cap">Share is of total.</p>` +
+				`<div class="tw" id="t-account"><table aria-describedby="t-account-cap"></table></div>` +
+				`<p class="tcap" id="t-account-cap">Share is of total.</p>`,
+			want: true,
+		},
+		{
+			name: "an empty id is not a duplicate of another empty id",
+			doc:  `<div id=""></div><div id=""></div>`,
+			want: false,
+		},
+		{
+			name: "a class that repeats is not an id",
+			doc:  `<div class="tw" id="a"></div><div class="tw" id="b"></div>`,
+			want: false,
+		},
+		{
+			name: "aria-describedby repeating a live id is not a second id",
+			doc:  `<table aria-describedby="cap1"></table><p id="cap1"></p>`,
+			want: false,
+		},
+		{
+			// The regexp requires whitespace before id=, so an attribute whose
+			// name merely ends in "id" is not read as one. Without that guard
+			// the repeated data-scope-id below is a phantom duplicate and the
+			// check cries wolf on a perfectly good document.
+			name: "an attribute name ending in id is not an id attribute",
+			doc:  `<div data-scope-id="prod" id="a"></div><div data-scope-id="prod" id="b"></div>`,
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkDuplicateIDs([]byte(tc.doc))
+			if tc.want && len(got) == 0 {
+				t.Errorf("no violation reported for:\n%s", tc.doc)
+			}
+			if !tc.want && len(got) != 0 {
+				t.Errorf("violation %v reported for a clean document:\n%s", got, tc.doc)
+			}
+		})
+	}
+}
+
+// TestStaticChecksRunsTheDuplicateIDCheck: the check only does its job if
+// StaticChecks calls it. Every later task's render tests go through
+// StaticChecks and nothing else, so an unwired check is an absent one.
+func TestStaticChecksRunsTheDuplicateIDCheck(t *testing.T) {
+	doc := `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>T</title>` +
+		`<style></style></head><body>` +
+		`<div id="t-account"></div><div id="t-account"></div>` +
+		`<script></script></body></html>`
+
+	var found bool
+	for _, v := range StaticChecks([]byte(doc)) {
+		if strings.Contains(v, "duplicate element id") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("StaticChecks does not report duplicate ids; the check is not wired in")
+	}
+}
+
+// TestDuplicateIDCheckNamesTheOffender: a check that fires without saying
+// which id collided sends the reader looking through the whole document.
+func TestDuplicateIDCheckNamesTheOffender(t *testing.T) {
+	got := checkDuplicateIDs([]byte(`<div id="t-account"></div><div id="t-account"></div>`))
+	if len(got) != 1 {
+		t.Fatalf("got %d violations, want 1: %v", len(got), got)
+	}
+	if !strings.Contains(got[0], "t-account") {
+		t.Errorf("violation %q does not name the duplicated id", got[0])
+	}
+	if !strings.Contains(got[0], "2") {
+		t.Errorf("violation %q does not say how many times it appeared", got[0])
+	}
+}
+
+// TestMultiScopeReportWithDistinctIDsIsClean is the no-false-positive guard:
+// a real two-scope render, with the tables given the distinct ids a report is
+// expected to give them, must pass.
+func TestMultiScopeReportWithDistinctIDsIsClean(t *testing.T) {
+	r := twoPanelReport()
+	for i := range r.Panels {
+		scope := r.Panels[i].Scope.ID
+		r.Panels[i].Sections = []Section{{
+			ID:      "s-account",
+			Title:   "Cost by account",
+			Partial: "section_table",
+			VM: Table{
+				ID:      "t-account-" + scope,
+				Name:    "cost-by-account",
+				Caption: "Share is of total net amortized cost.",
+				Filter:  &Filter{Placeholder: "Filter account…", Noun: "accounts"},
+				Cols:    []Col{{Head: "Account"}, {Head: "Jul", Numeric: true}},
+				Rows:    []Row{{Cells: []Cell{Key("Production"), Num("$4.90M")}}},
+			},
+		}}
+	}
+	r.SourceJSON = `{"meta":{"report":"exec-summary"}}`
+
+	doc := renderString(t, r)
+	if v := StaticChecks([]byte(doc)); len(v) != 0 {
+		t.Errorf("a two-scope report with distinct table ids reported %d violations: %v", len(v), v)
+	}
+}

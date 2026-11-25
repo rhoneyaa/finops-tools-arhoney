@@ -24,6 +24,7 @@ func StaticChecks(doc []byte) []string {
 	violations = append(violations, checkSQLInMarkup(doc)...)
 	violations = append(violations, checkSecondYAxis(doc)...)
 	violations = append(violations, checkElementCounts(doc)...)
+	violations = append(violations, checkDuplicateIDs(doc)...)
 
 	// Checks that run over stripped markup (style and script contents removed)
 	stripped := stripStyleAndScriptContents(doc)
@@ -180,6 +181,55 @@ func checkElementCounts(doc []byte) []string {
 	}
 
 	return violations
+}
+
+// elementIDRE matches an id attribute's value. It runs over the whole document
+// rather than the stripped markup: an id is only ever an attribute, so there
+// is nothing in a <style> or <script> body for it to find by accident, and
+// the JSON data island's own id has to be counted like any other.
+var elementIDRE = regexp.MustCompile(`\sid="([^"]*)"`)
+
+// checkDuplicateIDs verifies every element id in the document is unique
+// (R-10.2, R-2.13).
+//
+// Every scope panel is in the document at once, and the same sections repeat
+// under each scope. sectionAnchorID namespaces section anchors for exactly
+// that reason; table ids and the caption ids derived from them are not
+// namespaced, so a two-scope report emitting the same Table under both panels
+// produces two elements with one id. That is invalid HTML, it makes
+// aria-describedby point at an ambiguous target, and getElementById silently
+// returns whichever came first.
+//
+// This fires today on a two-scope report and passes on every single-scope
+// one, which is the point: the defect is known and the fix belongs in the
+// module, so it needs a failing signal rather than a note in a report.
+func checkDuplicateIDs(doc []byte) []string {
+	seen := make(map[string]int)
+	var order []string
+	for _, m := range elementIDRE.FindAllSubmatch(doc, -1) {
+		id := string(m[1])
+		if id == "" {
+			continue
+		}
+		if seen[id] == 0 {
+			order = append(order, id)
+		}
+		seen[id]++
+	}
+
+	var dups []string
+	for _, id := range order {
+		if seen[id] > 1 {
+			dups = append(dups, id+" ("+strconv.Itoa(seen[id])+"×)")
+		}
+	}
+	if len(dups) == 0 {
+		return nil
+	}
+	if len(dups) > 3 {
+		dups = append(dups[:3], "…")
+	}
+	return []string{"R-10.2/R-2.13: duplicate element id: " + strings.Join(dups, ", ")}
 }
 
 // isJavaScriptType returns true if the given type attribute value represents

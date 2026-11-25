@@ -24,6 +24,34 @@ var (
 	inlineJSOnce sync.Once
 )
 
+// localPrintCSS is appended after the vendored stylesheets. It is the only
+// CSS this package writes, and it exists because the script cannot carry
+// R-11.5 alone.
+//
+// wireScopes hides inactive panels with the hidden attribute and reveals them
+// again on beforeprint. That covers a reader pressing Ctrl-P. It does not
+// cover Chrome's Page.printToPDF — the path verification.md § 6 uses to make
+// a PDF — because neither beforeprint nor afterprint fires there, and on some
+// engines afterprint never fires at all, which would leave the tab strip
+// hidden for good. Either way the artefact R-11.5 exists to prevent is a PDF
+// carrying one scope of four.
+//
+// hidden is a UA stylesheet rule rather than an inline style, so a stylesheet
+// can override it and this works. It belongs upstream in report.css's @media
+// print block, which has no scope rules today; until it lands there, it lives
+// here where the vendored copies stay byte-identical to their source.
+const localPrintCSS = `
+
+/* Local addition, pending upstream. R-11.5: a PDF carries every scope.
+   beforeprint/afterprint do not fire under Chrome's Page.printToPDF, so the
+   script's reveal cannot be relied on for a headless PDF. ` + "`hidden`" + ` is a UA
+   rule, not an inline style, so a stylesheet can override it. */
+@media print {
+  .scope-panel[hidden] { display: block !important; }
+  .scopes { display: none !important; }
+}
+`
+
 // InlineCSS returns the complete stylesheet for embedding in <style> elements.
 // The result is computed once and cached: @font-face declarations with
 // base64-encoded WOFF2 data URIs, followed by tokens.css, followed by
@@ -80,6 +108,12 @@ func InlineCSS() template.CSS {
 			panic("failed to read report.css: " + err.Error())
 		}
 		sb.Write(reportCSS)
+
+		// Local additions go last, after the vendored files and never inside
+		// them: report.css and tokens.css are copied byte for byte and pinned
+		// by digest, so anything this package needs on top is appended here
+		// where the diff is visible and the pin still holds.
+		sb.WriteString(localPrintCSS)
 
 		inlineCSS = template.CSS(sb.String())
 	})

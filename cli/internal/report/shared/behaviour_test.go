@@ -87,8 +87,8 @@ func TestBehaviourLayerRendersNothing(t *testing.T) {
 
 // TestScopesAreHiddenByAttributeNotStyle covers the half of R-2.13 and R-11.5
 // that is decidable without a browser: panels are hidden with the hidden
-// attribute, because nothing in a stylesheet can undo an inline style and the
-// print listeners have to be able to take the hiding off again.
+// attribute, which a print stylesheet can then override. An inline
+// display:none could not be overridden by anything.
 func TestScopesAreHiddenByAttributeNotStyle(t *testing.T) {
 	js := reportJS(t)
 
@@ -102,6 +102,81 @@ func TestScopesAreHiddenByAttributeNotStyle(t *testing.T) {
 		if !strings.Contains(js, `window.addEventListener('`+ev+`'`) {
 			t.Errorf("report.js registers no %s listener; a PDF would carry one scope (R-11.5)", ev)
 		}
+	}
+}
+
+// TestPrintRevealsEveryScopeWithoutTheScript is the other half of R-11.5, and
+// the half that actually covers a PDF.
+//
+// beforeprint and afterprint do not fire under Chrome's Page.printToPDF —
+// which is how verification.md § 6 makes a PDF — so the script's reveal
+// cannot be the only mechanism. The stylesheet carries it too, and because
+// hidden is a UA rule rather than an inline style, a stylesheet can override
+// it.
+func TestPrintRevealsEveryScopeWithoutTheScript(t *testing.T) {
+	css := string(InlineCSS())
+
+	block := regexp.MustCompile(`(?s)@media print \{[^}]*\.scope-panel\[hidden\][^}]*\}[^}]*\}`).FindString(css)
+	if block == "" {
+		t.Fatal("no @media print rule reveals hidden scope panels; a headless PDF would carry one scope (R-11.5)")
+	}
+	if !strings.Contains(block, "display: block !important") {
+		t.Errorf("the print reveal does not override the UA hidden rule:\n%s", block)
+	}
+	if !regexp.MustCompile(`\.scopes \{[^}]*display: none !important`).MatchString(css) {
+		t.Error("the print stylesheet does not hide the tab strip; a PDF would show tabs that do nothing (R-11.5)")
+	}
+
+	// It is appended after the vendored stylesheet, never inside it: both
+	// vendored files are pinned by digest in assets_test.go and must stay
+	// byte-identical to their source.
+	reportCSS, err := assetFS.ReadFile("assets/report.css")
+	if err != nil {
+		t.Fatalf("read report.css: %v", err)
+	}
+	if !strings.Contains(string(reportCSS), "@media print") {
+		t.Fatal("report.css has no @media print block; this test is checking the wrong thing")
+	}
+	if strings.Contains(string(reportCSS), ".scope-panel") {
+		t.Error("the local print rule was written into the vendored report.css instead of appended after it")
+	}
+	if i, j := strings.Index(css, string(reportCSS)), strings.Index(css, ".scope-panel[hidden]"); i < 0 || j < i {
+		t.Error("the local addition does not come after report.css, so a later vendored rule could win on specificity")
+	}
+}
+
+// TestCapExcludesFilteredRows covers Fix 1. applyCap must measure only rows
+// that are actually laid out: a filtered-out row has no box, its
+// getBoundingClientRect().top is 0, and cutting there drops the cap
+// entirely or produces garbage.
+//
+// This is a textual check because the behaviour needs real layout — Task 11
+// owns that. What it pins is the agreement between applyCap and refreshRows,
+// which is where the bug was: modules.md's own snippet filters applyCap's
+// rows on class alone while refreshRows has always respected r.hidden.
+func TestCapExcludesFilteredRows(t *testing.T) {
+	js := reportJS(t)
+
+	if !strings.Contains(js, "return isDataRow(r) && !r.hidden;") {
+		t.Error("applyCap does not exclude filtered-out rows; it would measure a row with no box (R-6.6)")
+	}
+	// One definition of "a data row", called from both places, so the cap and
+	// the count cannot drift apart again.
+	if n := strings.Count(js, "function isDataRow"); n != 1 {
+		t.Errorf("isDataRow is defined %d times, want 1", n)
+	}
+	if !strings.Contains(js, "if (!isDataRow(r)) return;") {
+		t.Error("refreshRows does not use isDataRow; the cap and the row count can drift apart")
+	}
+}
+
+// TestDownloadRoutesThroughExportBody closes the one untested link in the BOM
+// chain: exportBody is covered by the Node tests, but a download that stopped
+// calling it would pass every one of them.
+func TestDownloadRoutesThroughExportBody(t *testing.T) {
+	js := reportJS(t)
+	if !strings.Contains(js, "new Blob([exportBody(mime, text)]") {
+		t.Error("download does not build its blob from exportBody; the CSV BOM rule would be bypassed (R-7.6)")
 	}
 }
 
