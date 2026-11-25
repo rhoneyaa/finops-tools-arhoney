@@ -109,8 +109,9 @@ func TestCoreStaysClean(t *testing.T) {
 	}
 }
 
-// TestValidate verifies the shape checks that can be done without a template set.
-// Partial-name validation is Task 4's responsibility.
+// TestValidate verifies the shape checks that can be done without a template
+// set, so its sections name no partial. The partial-name check is covered by
+// TestValidateRejectsUnknownPartials in render_test.go.
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -130,10 +131,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-summary",
-								Title:   "Summary",
-								Partial: "section_kpis",
-								VM:      struct{ Label string }{Label: "test"},
+								ID:    "s-summary",
+								Title: "Summary",
+								VM:    struct{ Label string }{Label: "test"},
 							},
 						},
 					},
@@ -153,10 +153,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-bad",
-								Title:   "Bad Section",
-								Partial: "section_table",
-								VM:      map[string]any{"key": "value"},
+								ID:    "s-bad",
+								Title: "Bad Section",
+								VM:    map[string]any{"key": "value"},
 							},
 						},
 					},
@@ -177,10 +176,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "",
-								Title:   "No ID",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "",
+								Title: "No ID",
+								VM:    struct{}{},
 							},
 						},
 					},
@@ -213,16 +211,14 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-dup",
-								Title:   "First",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "s-dup",
+								Title: "First",
+								VM:    struct{}{},
 							},
 							{
-								ID:      "s-dup",
-								Title:   "Second",
-								Partial: "section_table",
-								VM:      struct{}{},
+								ID:    "s-dup",
+								Title: "Second",
+								VM:    struct{}{},
 							},
 						},
 					},
@@ -240,16 +236,14 @@ func TestValidate(t *testing.T) {
 				Month: "2026-11",
 				Shared: []Section{
 					{
-						ID:      "s-shared-dup",
-						Title:   "First Shared",
-						Partial: "section_kpis",
-						VM:      struct{}{},
+						ID:    "s-shared-dup",
+						Title: "First Shared",
+						VM:    struct{}{},
 					},
 					{
-						ID:      "s-shared-dup",
-						Title:   "Second Shared",
-						Partial: "section_table",
-						VM:      struct{}{},
+						ID:    "s-shared-dup",
+						Title: "Second Shared",
+						VM:    struct{}{},
 					},
 				},
 				Panels: []Panel{
@@ -257,10 +251,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-panel",
-								Title:   "Panel Section",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "s-panel",
+								Title: "Panel Section",
+								VM:    struct{}{},
 							},
 						},
 					},
