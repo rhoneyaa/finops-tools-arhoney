@@ -303,7 +303,7 @@ func TestPartialDispatchRendersTheNamedTemplate(t *testing.T) {
 // added without a view model and a test shows up here as a failure rather than
 // as an unrendered section.
 func TestEveryPartialHasATest(t *testing.T) {
-	want := []string{"band", "layout"}
+	want := []string{"band", "layout", "section_kpis"}
 
 	var got []string
 	for _, tmpl := range templates.Templates() {

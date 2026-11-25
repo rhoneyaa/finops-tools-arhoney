@@ -1,0 +1,39 @@
+{{- /*
+section_kpis — the KPI row module (modules.md § KPI row).
+
+Grid of metric cards: label, value, optional sub-line, optional comparison with
+tone, optional provenance popover. One partial for cost, count, percentage and
+unit-cost KPIs alike (R-6.1).
+
+The tone class is computed in Go via Tone(direction, polarity) and passed to
+the template as a method on kpiVM. The template must not compute it, must not
+branch on sign, and must not call Tone itself — templates that do arithmetic
+are how R-1.2 gets violated quietly.
+
+Popover ids are unique by construction: slug of label + index, so two KPIs
+whose labels differ only in case or punctuation cannot collide.
+*/ -}}
+{{- $vms := .ViewModel -}}
+<div class="kpiband">
+{{- range $vms}}
+  <div class="{{.CSSClasses}}">
+    <div class="k-label">{{.Label}}
+{{- if .Why}}
+      <span class="whywrap">
+        <button class="why" aria-expanded="false" aria-describedby="{{.PopID}}" aria-label="{{.AriaLabel}}">?</button>
+        <span class="pop" id="{{.PopID}}" role="note" hidden>{{.Why}}</span>
+      </span>
+{{- end}}
+    </div>
+    <div class="k-value">{{.DisplayValue}}
+{{- if .Comparison}}
+{{- if .ToneClass}} <span class="{{.ToneClass}}">{{.Comparison.Value}}</span>
+{{- else}} {{.Comparison.Value}}
+{{- end}}
+{{- end}}</div>
+{{- if or .Unit .Sub}}
+    <div class="k-sub">{{if .Unit}}{{.Unit}}{{if .Sub}} · {{end}}{{end}}{{.Sub}}</div>
+{{- end}}
+  </div>
+{{- end}}
+</div>
