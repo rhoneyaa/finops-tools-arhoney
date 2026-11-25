@@ -1,0 +1,30 @@
+{{- /*
+section_figure — the figure module (modules.md § Charts).
+
+A figure is a chart with an optional legend and a required table carrying the
+same numbers (R-6.17). The chart may be empty (zero points) in which case only
+the table renders.
+
+The legend renders when present (≥ 2 series requires one, R-4.16). The cap is
+an optional note rendered below the chart.
+*/ -}}
+{{- $f := .ViewModel -}}
+{{- if $f.SVG}}
+<div class="figure">
+  <div class="fig-title">{{$f.Title}}</div>
+  {{- if $f.Legend}}
+  <div class="legend">
+  {{- range $f.Legend}}
+    <div class="leg-item"><span class="swatch" style="background:{{.Color}}"></span><span>{{.Label}}</span></div>
+  {{- end}}
+  </div>
+  {{- end}}
+  {{$f.SVG}}
+  {{- if $f.Cap}}
+  <p class="fig-cap">{{$f.Cap}}</p>
+  {{- end}}
+</div>
+{{- end}}
+{{- if $f.Table}}
+{{- template "section_table" $f.Table}}
+{{- end}}

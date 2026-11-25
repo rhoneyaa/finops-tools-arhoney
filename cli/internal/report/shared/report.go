@@ -148,6 +148,7 @@ func Validate(r Report) error {
 	}
 
 	// Check all sections for map VMs (R-2.6) and for a partial that exists.
+	// Also check Figure VMs for a nil Table (R-6.17).
 	for _, s := range allSections {
 		if s.VM != nil && reflect.ValueOf(s.VM).Kind() == reflect.Map {
 			errs = append(errs, fmt.Errorf("section %q VM is a map (R-2.6)", s.ID))
@@ -158,6 +159,13 @@ func Validate(r Report) error {
 		// and no body.
 		if s.Partial != "" && templates.Lookup(s.Partial) == nil {
 			errs = append(errs, fmt.Errorf("section %q names undefined partial %q (R-2.5)", s.ID, s.Partial))
+		}
+
+		// A Figure must carry a Table (R-6.17): every chart must be accompanied
+		// by a table carrying the same numbers, as the accessibility fallback
+		// and the required relief for any contrast warning.
+		if fig, ok := s.VM.(Figure); ok && fig.Table == nil {
+			errs = append(errs, fmt.Errorf("section %q Figure has nil Table (R-6.17)", s.ID))
 		}
 	}
 

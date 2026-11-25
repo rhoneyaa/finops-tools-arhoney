@@ -1,0 +1,371 @@
+package shared
+
+import (
+	"errors"
+	"fmt"
+	"html/template"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Figure is the view model for the section_figure partial (R-2.6).
+type Figure struct {
+	Title  string
+	Cap    string
+	SVG    template.HTML
+	Legend []LegendItem
+	// Table carries the same numbers as the chart and is REQUIRED: every chart
+	// must be accompanied by one (R-6.17). Validate rejects a nil Table.
+	Table *Table
+}
+
+// LegendItem is one entry in a chart legend.
+type LegendItem struct {
+	Label string
+	Color string // a token reference, e.g. "var(--series-1)"
+}
+
+// Tick is one y-axis tick mark.
+type Tick struct {
+	Value float64
+	Label string // already formatted (R-1.2)
+}
+
+// Series is one line in a line chart.
+type Series struct {
+	Label  string
+	Values []float64
+	Color  string // "var(--series-1)" … "var(--series-3)"
+	EndRaw string // formatted real value at the last point, for the direct label
+}
+
+// LineChart is the input for a line chart: a rate over time (R-4.14).
+type LineChart struct {
+	Title   string // becomes the SVG's <title>; required (R-6.16)
+	XLabels []string
+	Series  []Series
+	YTicks  []Tick
+	Zero    bool // force the y-axis to start at zero
+}
+
+// LineChartSVG renders a line chart as inline SVG, hand-emitted with no library
+// (R-6.15). Zero points returns an empty template.HTML; one point and degenerate
+// domains (all values identical, all zero) each emit a valid <svg> with a
+// <title> and no NaN, no Inf, and no empty d="" (Review Focus 1, 2).
+func LineChartSVG(c LineChart) template.HTML {
+	// Zero points: return empty HTML, the section renders its table alone
+	// (Review Focus 1).
+	if len(c.Series) == 0 || (len(c.Series) > 0 && len(c.Series[0].Values) == 0) {
+		return ""
+	}
+
+	// Count total points across all series
+	totalPoints := 0
+	for _, s := range c.Series {
+		totalPoints += len(s.Values)
+	}
+	if totalPoints == 0 {
+		return ""
+	}
+
+	// Chart dimensions
+	const (
+		width    = 800
+		height   = 400
+		padLeft  = 60
+		padRight = 120 // room for direct labels
+		padTop   = 20
+		padBot   = 40
+	)
+
+	plotWidth := width - padLeft - padRight
+	plotHeight := height - padTop - padBot
+
+	var b strings.Builder
+
+	// svgOpen helper per modules.md § Charts, with the note that height="auto"
+	// is not a valid attribute value and logs a console error. The style carries
+	// the real sizing and the attribute is not emitted.
+	b.WriteString(`<svg viewBox="0 0 `)
+	b.WriteString(strconv.Itoa(width))
+	b.WriteString(" ")
+	b.WriteString(strconv.Itoa(height))
+	b.WriteString(`" width="100%" role="img" style="display:block;max-width:100%;height:auto;overflow:visible">`)
+
+	// <title> must be the first child element (R-6.16)
+	b.WriteString("<title>")
+	b.WriteString(template.HTMLEscapeString(c.Title))
+	b.WriteString("</title>")
+
+	// Compute y-domain. Guard degenerate cases: when max == min, widen the
+	// domain by one unit rather than dividing by zero (Review Focus 2).
+	yMin, yMax := math.Inf(1), math.Inf(-1)
+	for _, s := range c.Series {
+		for _, v := range s.Values {
+			if v < yMin {
+				yMin = v
+			}
+			if v > yMax {
+				yMax = v
+			}
+		}
+	}
+
+	if c.Zero {
+		yMin = 0
+	}
+
+	// Degenerate domain: all values identical, or one point, or all zero.
+	// Widen the domain so we never divide by zero.
+	if yMax-yMin < 1e-9 {
+		if yMax == 0 {
+			yMin = 0
+			yMax = 1
+		} else {
+			yMin = yMax - 1
+		}
+	}
+
+	yRange := yMax - yMin
+
+	// Draw gridlines and y-ticks
+	b.WriteString(`<g stroke="var(--rule)" stroke-width="1">`)
+	for _, tick := range c.YTicks {
+		yPx := float64(padTop+plotHeight) - ((tick.Value-yMin)/yRange)*float64(plotHeight)
+		fmt.Fprintf(&b, `<line x1="%d" y1="%.1f" x2="%d" y2="%.1f"/>`,
+			padLeft, yPx, padLeft+plotWidth, yPx)
+		fmt.Fprintf(&b, `<text x="%d" y="%.1f" text-anchor="end" dy="0.3em" fill="var(--muted)" font-size="12">%s</text>`,
+			padLeft-8, yPx, template.HTMLEscapeString(tick.Label))
+	}
+	b.WriteString("</g>")
+
+	// Draw x-labels
+	if len(c.XLabels) > 0 {
+		step := float64(plotWidth) / float64(len(c.XLabels)-1)
+		if len(c.XLabels) == 1 {
+			step = 0
+		}
+		for i, label := range c.XLabels {
+			xPx := float64(padLeft) + float64(i)*step
+			fmt.Fprintf(&b, `<text x="%.1f" y="%d" text-anchor="middle" fill="var(--muted)" font-size="12">%s</text>`,
+				xPx, height-padBot+20, template.HTMLEscapeString(label))
+		}
+	}
+
+	// Draw each series
+	for _, s := range c.Series {
+		if len(s.Values) == 0 {
+			continue
+		}
+
+		// Build path
+		var path strings.Builder
+		step := float64(plotWidth) / float64(len(s.Values)-1)
+		if len(s.Values) == 1 {
+			step = 0
+		}
+
+		for i, v := range s.Values {
+			xPx := float64(padLeft) + float64(i)*step
+			yPx := float64(padTop+plotHeight) - ((v-yMin)/yRange)*float64(plotHeight)
+
+			if i == 0 {
+				fmt.Fprintf(&path, "M%.1f,%.1f", xPx, yPx)
+			} else {
+				fmt.Fprintf(&path, "L%.1f,%.1f", xPx, yPx)
+			}
+		}
+
+		// Stroke the path - 2px per modules.md § Charts
+		pathD := path.String()
+		if pathD != "" { // never emit empty d=""
+			fmt.Fprintf(&b, `<path d="%s" fill="none" stroke="%s" stroke-width="2"/>`,
+				pathD, template.HTMLEscapeString(s.Color))
+		}
+
+		// Markers at each point, ≥ 8px per modules.md § Charts
+		for i, v := range s.Values {
+			xPx := float64(padLeft) + float64(i)*step
+			yPx := float64(padTop+plotHeight) - ((v-yMin)/yRange)*float64(plotHeight)
+			fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="4" fill="%s"/>`,
+				xPx, yPx, template.HTMLEscapeString(s.Color))
+		}
+
+		// Direct label at the last point (R-4.16)
+		if s.EndRaw != "" && len(s.Values) > 0 {
+			lastIdx := len(s.Values) - 1
+			xPx := float64(padLeft) + float64(lastIdx)*step
+			yPx := float64(padTop+plotHeight) - ((s.Values[lastIdx]-yMin)/yRange)*float64(plotHeight)
+			// Text wears text tokens, never a series colour (R-4.15)
+			fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" dx="8" dy="0.3em" fill="var(--ink)" font-size="12">%s</text>`,
+				xPx, yPx, template.HTMLEscapeString(s.EndRaw))
+		}
+	}
+
+	b.WriteString("</svg>")
+
+	return template.HTML(b.String()) //nolint:gosec // built from escaped strings and tokens
+}
+
+// ValidateLineChart checks a LineChart for violations. There is no fourth
+// categorical slot: a chart with ≥ 4 series fails CVD separation and is
+// rejected (R-4.7).
+func ValidateLineChart(c LineChart) error {
+	if len(c.Series) >= 4 {
+		return errors.New("line chart has 4 or more series; there is no fourth categorical slot (R-4.7)")
+	}
+	return nil
+}
+
+// ShareBarCell returns a cell with a share bar: a horizontal bar with a label.
+// The <em> carries the label and is what the exporter reads (modules.md § Cell
+// kinds, Share bar row).
+//
+// Width is value / max * track in pixels; a zero max gives zero width, never
+// NaN (Review Focus).
+func ShareBarCell(value, max float64, label string) Cell {
+	const trackPx = 100 // the bar track width in pixels
+
+	var widthPx float64
+	if max > 0 {
+		widthPx = (value / max) * trackPx
+	}
+
+	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i><em>%s</em></span>`,
+		widthPx, template.HTMLEscapeString(label))
+
+	return Cell{
+		HTML: template.HTML(html), //nolint:gosec // label is escaped
+	}
+}
+
+// BarOnlyCell returns a cell with a bar and no text. The raw value goes into
+// data-x so a cell whose value is drawn rather than written can still export
+// (R-7.8).
+func BarOnlyCell(value, max float64) Cell {
+	const trackPx = 100
+
+	var widthPx float64
+	if max > 0 {
+		widthPx = (value / max) * trackPx
+	}
+
+	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i></span>`, widthPx)
+
+	return Cell{
+		HTML:  template.HTML(html), //nolint:gosec // no user input
+		DataX: fmt.Sprintf("%.1f", value),
+	}
+}
+
+// SparklineCell returns a cell with a sparkline: a tiny line chart showing
+// trend. Colour is decided by (direction, polarity) exactly as a KPI delta is,
+// using the same two colours (modules.md § Sparkline).
+//
+// Sparklines carry no text and export as empty. That is correct where the
+// months are already columns in the same row (modules.md § Cell kinds).
+func SparklineCell(values []float64, p Polarity) Cell {
+	if len(values) == 0 {
+		return Cell{HTML: ""}
+	}
+
+	const (
+		w = 60
+		h = 20
+	)
+
+	// Determine direction: last vs first
+	direction := 0
+	if values[len(values)-1] > values[0] {
+		direction = 1
+	} else if values[len(values)-1] < values[0] {
+		direction = -1
+	}
+
+	// Colour from Tone(direction, polarity). Neutral is var(--muted).
+	var stroke string
+	tone := Tone(direction, p)
+	switch tone {
+	case "bad":
+		stroke = "var(--coral-text)"
+	case "good":
+		stroke = "var(--aqua-text)"
+	default:
+		stroke = "var(--muted)"
+	}
+
+	// Compute y-domain
+	yMin, yMax := values[0], values[0]
+	for _, v := range values {
+		if v < yMin {
+			yMin = v
+		}
+		if v > yMax {
+			yMax = v
+		}
+	}
+
+	// Degenerate domain
+	if yMax-yMin < 1e-9 {
+		if yMax == 0 {
+			yMin = 0
+			yMax = 1
+		} else {
+			yMin = yMax - 1
+		}
+	}
+
+	yRange := yMax - yMin
+
+	// Build path
+	var path strings.Builder
+	step := float64(w) / float64(len(values)-1)
+	if len(values) == 1 {
+		step = 0
+	}
+
+	for i, v := range values {
+		xPx := float64(i) * step
+		yPx := h - ((v-yMin)/yRange)*float64(h)
+
+		if i == 0 {
+			fmt.Fprintf(&path, "M%.1f,%.1f", xPx, yPx)
+		} else {
+			fmt.Fprintf(&path, "L%.1f,%.1f", xPx, yPx)
+		}
+	}
+
+	pathD := path.String()
+	if pathD == "" {
+		return Cell{HTML: ""}
+	}
+
+	svg := fmt.Sprintf(`<svg viewBox="0 0 %d %d" width="%d" height="%d" style="display:inline-block;vertical-align:middle"><path d="%s" fill="none" stroke="%s" stroke-width="1.5"/></svg>`,
+		w, h, w, h, pathD, stroke)
+
+	return Cell{
+		HTML: template.HTML(svg), //nolint:gosec // built from tokens and computed values
+	}
+}
+
+// ── view model ──────────────────────────────────────────────────────────────
+
+// figureVM is what section_figure.html executes against. The cap and legend
+// are optional; the table is required (enforced by Validate). The Table is
+// passed through unconverted so section_table can call .ViewModel on it.
+type figureVM struct {
+	Title  string
+	Cap    string
+	SVG    template.HTML
+	Legend []LegendItem
+	Table  *Table // nil is a Validate violation, never rendered
+}
+
+// ViewModel converts a Figure into the shape the partial renders.
+// The Table is passed through so the section_table partial can call
+// .ViewModel on it, following the established pattern.
+func (f Figure) ViewModel() figureVM {
+	vm := figureVM(f) //nolint:unconvert // S1016 wants this conversion
+	return vm
+}
