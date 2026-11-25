@@ -43,10 +43,10 @@ func TestRenderCostsHTML(t *testing.T) {
 	for _, want := range []string{
 		"Costs Report",
 		"RH Control Production",
-		"USD 1,000.00",
+		"$1,000",
 		"Member",
 		"Amazon EC2",
-		`<svg class="daily-chart"`,
+		`role="img"`,
 		"2026-05-23",
 		"2026-05-24",
 	} {
@@ -405,6 +405,28 @@ func TestFormatAccountSummary(t *testing.T) {
 	}})
 	if s != "Member Production" {
 		t.Errorf("got %q", s)
+	}
+}
+
+func TestFormatAccountSummaryCountsAboveTheThreshold(t *testing.T) {
+	// A live run printed 2,313 account names into the masthead and the
+	// <title>. Above the threshold the summary is the cardinality.
+	ten := make([]cost.AccountTarget, 10)
+	for i := range ten {
+		ten[i] = cost.AccountTarget{DisplayName: "Account"}
+	}
+	if s := FormatAccountSummary(ten); s != strings.Repeat("Account, ", 9)+"Account" {
+		t.Errorf("ten accounts = %q, want the names listed", s)
+	}
+
+	eleven := append(ten, cost.AccountTarget{DisplayName: "Account"}) //nolint:gocritic // a new slice is intended
+	if s := FormatAccountSummary(eleven); s != "11 accounts" {
+		t.Errorf("eleven accounts = %q, want \"11 accounts\"", s)
+	}
+
+	many := make([]cost.AccountTarget, 2313)
+	if s := FormatAccountSummary(many); s != "2,313 accounts" {
+		t.Errorf("2313 accounts = %q, want \"2,313 accounts\"", s)
 	}
 }
 
