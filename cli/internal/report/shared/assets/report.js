@@ -576,18 +576,51 @@
     return txt(head) || host.getAttribute('data-name') || host.id || 'Table';
   }
 
-  // R-7.12: the bundle begins with a provenance block. It is read off the
-  // masthead rather than restated here, so the CSV says what the page says:
-  // the title, the scope on screen, then every metadata pair the report
-  // published — reporting month, metric and generated-at among them.
-  function provenanceRows() {
-    var rows = [['Report', txt(document.querySelector('.masthead h1'))]];
-    if (activeScopeLabel || activeScope) rows.push(['Scope', activeScopeLabel || activeScope]);
-    each(document.querySelectorAll('.masthead dl div'), function (d) {
-      var dt = d.querySelector('dt'), dd = d.querySelector('dd');
-      if (dt && dd) rows.push([txt(dt), txt(dd)]);
+  // R-7.12: the bundle begins with a provenance block naming the report, the
+  // scope, the reporting month, the metric and the generated-at time.
+  //
+  // Those five come from fields on the Go Report, which Validate requires and
+  // the shell writes onto .shell as data attributes. They used to be scraped
+  // from whatever <dt>/<dd> pairs the masthead happened to carry, which made a
+  // MUST depend on a report author remembering a MetaPair: omit the pair and
+  // the bundle silently shipped without a metric.
+  //
+  // Whatever else the masthead publishes follows, minus any term already
+  // emitted, so a report that also writes its own "Metric" pair does not get
+  // it twice.
+  function provenanceRowsFrom(p, meta) {
+    var rows = [['Report', p.report]];
+    if (p.scope) rows.push(['Scope', p.scope]);
+    rows.push(['Reporting month', p.month]);
+    rows.push(['Metric', p.metric]);
+    rows.push(['Generated', p.generated]);
+
+    var seen = {};
+    rows.forEach(function (r) { seen[String(r[0]).toLowerCase()] = true; });
+    (meta || []).forEach(function (m) {
+      if (!seen[String(m[0]).toLowerCase()]) rows.push(m);
     });
     return rows;
+  }
+
+  function mastheadPairs() {
+    var out = [];
+    each(document.querySelectorAll('.masthead dl div'), function (d) {
+      var dt = d.querySelector('dt'), dd = d.querySelector('dd');
+      if (dt && dd) out.push([txt(dt), txt(dd)]);
+    });
+    return out;
+  }
+
+  function provenanceRows() {
+    var s = shell();
+    return provenanceRowsFrom({
+      report: txt(document.querySelector('.masthead h1')) || attr(s, 'data-report'),
+      scope: activeScopeLabel || activeScope,
+      month: attr(s, 'data-month'),
+      metric: attr(s, 'data-metric'),
+      generated: attr(s, 'data-generated')
+    }, mastheadPairs());
   }
 
   function allTablesCsv() {
@@ -666,7 +699,7 @@
       numOf: numOf, csvCell: csvCell, guard: guard, cellText: cellText,
       cellValue: cellValue, gridRows: gridRows, tableRows: tableRows,
       csvBody: csvBody, tsvBody: tsvBody, exportBody: exportBody,
-      slug: slug, fileBase: fileBase
+      slug: slug, fileBase: fileBase, provenanceRowsFrom: provenanceRowsFrom
     };
   }
 })();

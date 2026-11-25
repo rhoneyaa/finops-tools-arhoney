@@ -17,10 +17,12 @@ import (
 // first module partial exists).
 func singlePanelReport() Report {
 	return Report{
-		Org:   "Cloud Financial Operations",
-		Title: "AWS Spend — Costs",
-		Slug:  "costs",
-		Month: "2026-07",
+		Org:         "Cloud Financial Operations",
+		Title:       "AWS Spend — Costs",
+		Slug:        "costs",
+		Month:       "2026-07",
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-11-25 09:00:00 UTC",
 		Meta: []MetaPair{
 			{Term: "Reporting month", Value: "July 2026"},
 			{Term: "Metric", Value: "Net amortized"},
@@ -40,12 +42,14 @@ func singlePanelReport() Report {
 // the shared-section footnote.
 func twoPanelReport() Report {
 	r := Report{
-		Org:        "Cloud Financial Operations",
-		Title:      "AWS Spend — Executive Summary",
-		Slug:       "exec-summary",
-		Month:      "2026-07",
-		Meta:       []MetaPair{{Term: "Reporting month", Value: "July 2026"}},
-		Provenance: &Banner{Label: "Sample data", Text: "Sanitized run; figures are not production spend."},
+		Org:         "Cloud Financial Operations",
+		Title:       "AWS Spend — Executive Summary",
+		Slug:        "exec-summary",
+		Month:       "2026-07",
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-11-25 09:00:00 UTC",
+		Meta:        []MetaPair{{Term: "Reporting month", Value: "July 2026"}},
+		Provenance:  &Banner{Label: "Sample data", Text: "Sanitized run; figures are not production spend."},
 		Shared: []Section{
 			{ID: "s-fleet", Title: "Fleet composition"},
 		},
@@ -606,5 +610,83 @@ func TestRenderEscapesReportText(t *testing.T) {
 	}
 	if !strings.Contains(doc, "a &amp; b &lt;b&gt;bold&lt;/b&gt;") {
 		t.Error("a footnote was not escaped")
+	}
+}
+
+// ── R-7.12 provenance fields ────────────────────────────────────────────────
+
+// TestRenderRequiresProvenanceFields covers the fields the CSV bundle's
+// provenance block is built from. The script used to scrape whatever <dt>/<dd>
+// pairs the masthead happened to carry, so a report that forgot a MetaPair
+// shipped a bundle without a metric and nothing failed. They are fields now,
+// and Validate refuses a report missing one — through Render, which is how
+// every report reaches the shell.
+func TestRenderRequiresProvenanceFields(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		clear func(*Report)
+	}{
+		{"Title", func(r *Report) { r.Title = "" }},
+		{"Slug", func(r *Report) { r.Slug = "" }},
+		{"Month", func(r *Report) { r.Month = "" }},
+		{"Metric", func(r *Report) { r.Metric = "" }},
+		{"GeneratedAt", func(r *Report) { r.GeneratedAt = "" }},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			r := singlePanelReport()
+			tc.clear(&r)
+
+			var buf bytes.Buffer
+			err := Render(&buf, r)
+			if err == nil {
+				t.Fatalf("Render accepted a report with no %s (R-7.12)", tc.field)
+			}
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Errorf("error %q does not name %s", err, tc.field)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("Render wrote %d bytes for an invalid report, want 0", buf.Len())
+			}
+		})
+	}
+}
+
+// TestShellCarriesProvenanceAttributes covers the other half: the fields reach
+// the document as data attributes, which is what provenanceRows reads.
+func TestShellCarriesProvenanceAttributes(t *testing.T) {
+	doc := renderString(t, singlePanelReport())
+	for _, want := range []string{
+		`data-report="costs"`,
+		`data-month="2026-07"`,
+		`data-metric="Net amortized cost"`,
+		`data-generated="2026-11-25 09:00:00 UTC"`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("shell is missing %s", want)
+		}
+	}
+}
+
+// TestMastheadPublishesProvenanceWithoutAMetaPair covers the display half: the
+// three derived pairs are emitted from the fields, so a report cannot show a
+// masthead that disagrees with its own export block.
+func TestMastheadPublishesProvenanceWithoutAMetaPair(t *testing.T) {
+	r := singlePanelReport()
+	r.Meta = []MetaPair{{Term: "Window", Value: "2026-07-01 – 2026-07-31"}}
+
+	doc := renderString(t, r)
+	for _, want := range []string{
+		"<dt>Reporting month</dt><dd>2026-07</dd>",
+		"<dt>Metric</dt><dd>Net amortized cost</dd>",
+		"<dt>Generated</dt><dd>2026-11-25 09:00:00 UTC</dd>",
+		"<dt>Window</dt><dd>2026-07-01 – 2026-07-31</dd>",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("masthead is missing %s", want)
+		}
+	}
+	// The report's own pairs follow the derived ones, never replace them.
+	if strings.Index(doc, "<dt>Metric</dt>") > strings.Index(doc, "<dt>Window</dt>") {
+		t.Error("derived provenance pairs should precede the report's own")
 	}
 }

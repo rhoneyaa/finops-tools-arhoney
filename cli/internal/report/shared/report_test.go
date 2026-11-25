@@ -122,10 +122,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "well-formed single-panel report",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope: Scope{ID: "all", Label: "All"},
@@ -144,10 +146,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "VM is a map",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope: Scope{ID: "all", Label: "All"},
@@ -167,10 +171,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "empty section ID",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope: Scope{ID: "all", Label: "All"},
@@ -190,11 +196,13 @@ func TestValidate(t *testing.T) {
 		{
 			name: "zero panels",
 			report: Report{
-				Org:    "Cloud Financial Operations",
-				Title:  "Test Report",
-				Slug:   "test",
-				Month:  "2026-11",
-				Panels: []Panel{},
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
+				Panels:      []Panel{},
 			},
 			wantErr: true,
 			errText: "zero panels",
@@ -202,10 +210,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "duplicate section IDs within panel",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope: Scope{ID: "all", Label: "All"},
@@ -230,10 +240,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "duplicate section IDs in shared sections",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Shared: []Section{
 					{
 						ID:    "s-shared-dup",
@@ -271,10 +283,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "empty scope ID",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope:    Scope{ID: "", Label: "Production"},
@@ -288,10 +302,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "duplicate scope IDs across panels",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope:    Scope{ID: "prod", Label: "Production"},
@@ -309,10 +325,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "scope ID carrying whitespace",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope:    Scope{ID: "all payers", Label: "All payers"},
@@ -326,10 +344,12 @@ func TestValidate(t *testing.T) {
 		{
 			name: "well-formed two-panel report",
 			report: Report{
-				Org:   "Cloud Financial Operations",
-				Title: "Test Report",
-				Slug:  "test",
-				Month: "2026-11",
+				Org:         "Cloud Financial Operations",
+				Title:       "Test Report",
+				Slug:        "test",
+				Month:       "2026-11",
+				Metric:      "Net amortized cost",
+				GeneratedAt: "2026-11-25 09:00:00 UTC",
 				Panels: []Panel{
 					{
 						Scope:    Scope{ID: "prod", Label: "Production"},
