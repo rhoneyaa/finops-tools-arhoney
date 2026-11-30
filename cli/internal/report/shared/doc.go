@@ -81,8 +81,14 @@
 // here (R-1.3, R-9.1). A module invented inside one report is a module the
 // other reports cannot use and nobody specified.
 //
-// Two deviations were taken under that rule while converting the costs report,
-// and are recorded here rather than coded around:
+// # Where this layer departs from the spec, and why
+//
+// Every departure is local, deliberate and owed upstream. This is the index;
+// the reasoning lives in a comment at each site, and nothing here is a licence
+// to add a ninth. The rule stays R-1.3: the spec wins, and a disagreement is
+// raised there rather than absorbed here.
+//
+// Shape of the modules, decided while converting the costs report:
 //
 //   - The OU table renders hierarchy as a Parent column. An indented tree cell
 //     is not a kind this package has; inventing one in a report is exactly the
@@ -91,4 +97,41 @@
 //     in another currency is refused with the currency named rather than
 //     printed with the wrong symbol. A currency-aware formatter is an upstream
 //     change.
+//
+// Code the spec gets wrong, corrected here rather than transcribed. The spec's
+// requirements bind; its reference snippets do not:
+//
+//   - format.Compact departs from formatting.md § 4's K and default cases,
+//     which pass a signed value to group() and render −412 as "-,412".
+//   - applyCap adds a !r.hidden term to modules.md's row filter. A
+//     filtered-out row has no box, so measuring one puts the fold at a
+//     negative offset and silently drops the cap (R-6.6).
+//   - numOf requires the WHOLE string to parse, where formatting.md § 7's
+//     snippet takes parseFloat's numeric prefix. The prefix rule makes every
+//     date in a column parse as its year — one value for every row, so a Date
+//     column's sort moves nothing — and makes a ranked key sort as its badge.
+//     Returning null puts both on § 7's own localeCompare fallback.
+//
+// Gaps the spec has not filled, held locally until it does:
+//
+//   - format.Amount and format.AmountCompact. formatting.md § 2 has no
+//     magnitude-with-a-minus formatter, and a cost line carrying a refund or a
+//     Savings Plans negation needs one: USD prints −$1,204 as $1,204 and SUSD
+//     writes "+$1,204" on an ordinary amount.
+//   - localPrintCSS in assets.go. R-11.5 wants every scope in a PDF;
+//     beforeprint does not fire under Chrome's Page.printToPDF, so the
+//     stylesheet has to reveal hidden panels and report.css's @media print
+//     block has no scope rules.
+//   - localPopoverCSS in assets.go. modules.md § KPI row specifies .whywrap,
+//     .pop, .pop[hidden] and the hover/focus-within reveal; report.css styles
+//     .why alone, because the reference mockup still used the title attribute
+//     R-10.8 forbids. Without them the provenance ? is a dead control.
+//
+// Verification:
+//
+//   - [StaticChecks] implements verification.md § 3 in Go rather than as the
+//     shell pipeline the spec writes, so every render test runs it and a
+//     violation fails the commit that introduces it. Its checkRawColour is
+//     also narrower than § 3's: it reads style attributes and SVG presentation
+//     attributes rather than all stripped markup (commit 099974c).
 package shared
