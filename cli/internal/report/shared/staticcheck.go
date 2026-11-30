@@ -258,6 +258,14 @@ func isJavaScriptType(t string) bool {
 // actually be used: inside style="..." attributes and SVG presentation attributes
 // (fill, stroke, stop-color, flood-color, lighting-color, color). Text content,
 // href values, and class names cannot carry colours and are not searched.
+//
+// That scoping is a deliberate narrowing of verification.md § 3, which scans
+// the stripped markup whole. It was made in commit 099974c and recorded only
+// in the subject line, so it is written down here too: the wide scan fires on
+// an account name or a footnote that happens to contain a hex-shaped token,
+// and a check with false positives is a check that gets skipped. The cost is
+// a colour smuggled through an attribute this list does not name, which is
+// why the list is of attributes that can actually paint.
 func checkRawColour(doc []byte) []string {
 	var violations []string
 	seen := make(map[string]bool)

@@ -43,11 +43,28 @@
   // and B. A column it cannot parse sorts alphabetically and exports as text,
   // which is usually the visible symptom of a formatter it has not been told
   // about.
+  //
+  // The WHOLE string has to parse. formatting.md § 7 writes this as
+  // parseFloat, which takes the longest numeric prefix and discards the rest,
+  // and the prefix rule is wrong in both directions on real cells:
+  //
+  //   - "2026-05-23" parses as 2026, identical for every row in a Date
+  //     column. Array.sort is stable, so the glyph and aria-sort flip and the
+  //     rows never move — a sort control that cannot be seen to do nothing.
+  //   - "01Amazon EC2", a ranked key, parses as 1 and sorts as a number while
+  //     exporting as a name.
+  //
+  // Returning null for both puts them on § 7's own designed fallback —
+  // localeCompare — and an ISO 8601 date sorts chronologically as a string, so
+  // the column starts working rather than merely stopping lying. The spec's
+  // requirements bind; its reference code does not (the same call already made
+  // for Compact and applyCap).
   function numOf(s) {
     var t = String(s).replace(/[,$\s%▴▾+]/g, '').replace(/−/g, '-');
-    var mult = /K$/.test(t) ? 1e3 : /M$/.test(t) ? 1e6 : /B$/.test(t) ? 1e9 : 1;
-    var n = parseFloat(t);
-    return isNaN(n) ? null : n * mult;
+    var m = /^-?(?:\d+\.?\d*|\.\d+)([KMB])?$/.exec(t);
+    if (!m) return null;
+    var mult = m[1] === 'K' ? 1e3 : m[1] === 'M' ? 1e6 : m[1] === 'B' ? 1e9 : 1;
+    return parseFloat(t) * mult;
   }
 
   /* ── export value rules ────────────────────────────────────────────────── */
@@ -420,6 +437,61 @@
     });
   }
 
+  /* ── the KPI provenance popover (R-10.8) ───────────────────────────────── */
+
+  // The ? beside a KPI label opens its one-sentence provenance. R-10.8 wants
+  // it to answer to hover, focus AND click alike, and the two halves live in
+  // two places: the stylesheet opens it on :hover and :focus-within, and this
+  // opens it on click and from the keyboard. Neither half is redundant — CSS
+  // cannot latch a popover open for a tap, which is the whole reason a native
+  // title attribute is forbidden here, and a script-only reveal would lose the
+  // pointer's quick read.
+  //
+  // The popover is found as the button's sibling rather than by its
+  // aria-describedby id: every scope panel is in the document at once (R-2.13)
+  // and two panels carrying the same KPI would carry the same popover id, at
+  // which point getElementById hands both buttons the first panel's box. The
+  // id is the fallback, as it is in filterTarget.
+  function wireWhy(root) {
+    each(root.querySelectorAll('button.why'), function (b) {
+      var wrap = b.parentNode;
+      var pop = (wrap && wrap.querySelector) ? wrap.querySelector('.pop') : null;
+      if (!pop) pop = el(b.getAttribute('aria-describedby'));
+      if (!pop) return;
+
+      var show = function (on) {
+        if (on) pop.removeAttribute('hidden');
+        else pop.setAttribute('hidden', '');
+        // aria-expanded is the state as well as the announcement, so the two
+        // cannot drift (the same rule the sort follows with aria-sort).
+        b.setAttribute('aria-expanded', on ? 'true' : 'false');
+      };
+
+      // A pointer press focuses the button before the click arrives, so a
+      // plain toggle would open on focus and close again on the same click.
+      // The flag lets that first click through, and every click after it
+      // toggles.
+      var openedByFocus = false;
+      b.addEventListener('focus', function () {
+        openedByFocus = pop.hasAttribute('hidden');
+        show(true);
+      });
+      b.addEventListener('blur', function () {
+        openedByFocus = false;
+        show(false);
+      });
+      b.addEventListener('click', function (e) {
+        // modules.md's markup gives the ? no type attribute, so it defaults
+        // to submit; nothing here is inside a form today and this keeps it
+        // true if a module ever is. Enter and Space on a focused button fire
+        // this handler natively, which is the keyboard half (R-10.3).
+        e.preventDefault();
+        if (openedByFocus) { openedByFocus = false; return; }
+        show(pop.hasAttribute('hidden'));
+      });
+    });
+  }
+
   /* ── filter ────────────────────────────────────────────────────────────── */
 
   // data-filter names the table the bar belongs to, but every scope panel is
@@ -638,6 +710,7 @@
       wireExport(host);
     });
     each(document.querySelectorAll('.tbar[data-filter]'), function (bar) { wireFilter(bar); });
+    wireWhy(document);
     wireScopes();
     wirePageExport();
     measure();

@@ -256,6 +256,29 @@ func TestShareBarExportsItsLabel(t *testing.T) {
 	})
 }
 
+// TestDrawnCellsCarryTheNumericClass is the gate on Fix 5. modules.md § Cell
+// kinds specifies <td class="n"> for the share bar, the bar-only cell and the
+// sparkline alike, and the class is not decoration: cellValue gates its
+// numeric conversion on td.classList.contains('n'), so a constructor that
+// leaves Class empty exports "6.7%" where the report promised 6.7 (R-7.7).
+//
+// It was set by hand at both call sites on the branch instead, which is how a
+// defect two-for-two looks like a convention. Mutation: drop Class from any
+// one of the three constructors and this fails.
+func TestDrawnCellsCarryTheNumericClass(t *testing.T) {
+	cells := map[string]Cell{
+		"ShareBarCell":            ShareBarCell(6.7, 100, "6.7%"),
+		"BarOnlyCell":             BarOnlyCell(55.2, 100),
+		"SparklineCell":           SparklineCell([]float64{1, 2, 3}, HigherIsWorse),
+		"SparklineCell no points": SparklineCell(nil, Neutral),
+	}
+	for name, c := range cells {
+		if c.Class != "n" {
+			t.Errorf("%s returned Class %q, want \"n\" (modules.md § Cell kinds, R-7.7)", name, c.Class)
+		}
+	}
+}
+
 // TestShareBarZeroMax asserts a zero max gives zero width, never NaN.
 func TestShareBarZeroMax(t *testing.T) {
 	cell := ShareBarCell(10, 0, "N/A")
@@ -307,6 +330,70 @@ func TestFigureRequiresATable(t *testing.T) {
 	}
 }
 
+// TestValidateSeesAFigureThroughAPointer covers Fix 6. html/template
+// dereferences a *Figure and renders it exactly as it renders a Figure, so a
+// report writing VM: &shared.Figure{…} looked identical on the page while
+// skipping both of Validate's figure checks: a nil table and a four-series
+// chart would have rendered.
+//
+// Mutation: drop the *Figure case from Validate and both subtests fail.
+func TestValidateSeesAFigureThroughAPointer(t *testing.T) {
+	t.Run("nil table", func(t *testing.T) {
+		r := singlePanelReport()
+		r.Panels[0].Sections = []Section{{
+			ID:      "s-ptr-nil",
+			Title:   "Pointer figure, no table",
+			Partial: "section_figure",
+			VM:      &Figure{Title: "Missing table", Table: nil},
+		}}
+
+		err := Validate(r)
+		if err == nil || !strings.Contains(err.Error(), "R-6.17") {
+			t.Errorf("Validate returned %v, want an error citing R-6.17", err)
+		}
+	})
+
+	t.Run("four series", func(t *testing.T) {
+		c := LineChart{
+			Title:   "Four series",
+			XLabels: []string{"Jan", "Feb"},
+			Series: []Series{
+				{Label: "A", Values: []float64{10, 20}, EndRaw: "20"},
+				{Label: "B", Values: []float64{15, 25}, EndRaw: "25"},
+				{Label: "C", Values: []float64{12, 22}, EndRaw: "22"},
+				{Label: "D", Values: []float64{18, 28}, EndRaw: "28"},
+			},
+			YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		}
+		r := singlePanelReport()
+		r.Panels[0].Sections = []Section{{
+			ID:      "s-ptr-four",
+			Title:   "Pointer figure, four series",
+			Partial: "section_figure",
+			VM: &Figure{
+				Title: "Four series",
+				Chart: &c,
+				Table: &Table{ID: "t-ptr-four", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
+			},
+		}}
+
+		err := Validate(r)
+		if err == nil || !strings.Contains(err.Error(), "R-4.7") {
+			t.Errorf("Validate returned %v, want an error citing R-4.7", err)
+		}
+	})
+
+	// A nil *Figure is not a Figure with a nil Table: it carries no view model
+	// at all, and the type switch must not dereference it.
+	t.Run("nil pointer does not panic", func(t *testing.T) {
+		r := singlePanelReport()
+		r.Panels[0].Sections = []Section{{
+			ID: "s-ptr-nilptr", Title: "Nil pointer", VM: (*Figure)(nil),
+		}}
+		_ = Validate(r)
+	})
+}
+
 // TestThereIsNoFourthCategoricalSlot asserts Validate on a report containing a
 // LineChart with four Series returns an error naming R-4.7. This is reached
 // through the public entry point Validate(Report), not through the helper alone.
@@ -348,8 +435,19 @@ func TestThereIsNoFourthCategoricalSlot(t *testing.T) {
 }
 
 // TestLegendPresentForMultipleSeries asserts a two-series chart renders a
-// .legend with one swatch per series (R-4.16). The legend is built automatically
-// from the series labels and the fixed palette.
+// .legend with one swatch per series (R-4.16), in the markup report.css
+// actually styles: .legend span wrapping a .legend i, never a .leg-item with a
+// .swatch. The stylesheet gives the swatch its 11×11 box through `.legend i`,
+// so the element name is the contract — a <span class="swatch"> matches
+// `.legend span` instead, takes display:flex with no dimensions, and the
+// legend ships with no colour swatches at all.
+//
+// The colour is asserted as rendered, not as stored: html/template writes
+// ZgotmplZ for a var() reference interpolated as a plain string, so a legend
+// can carry every class the stylesheet wants and still be colourless.
+//
+// Mutation evidence: against the previous partial this test fails three ways —
+// no .legend i, no .legend span, and background:ZgotmplZ.
 func TestLegendPresentForMultipleSeries(t *testing.T) {
 	c := LineChart{
 		Title:   "Two series",
@@ -382,12 +480,72 @@ func TestLegendPresentForMultipleSeries(t *testing.T) {
 		t.Error("missing class=\"legend\"")
 	}
 
-	// Should contain both series labels
-	if !strings.Contains(doc, "Series A") {
-		t.Error("legend missing Series A")
+	// One <span><i …></i>Label</span> per series, which is what .legend span
+	// and .legend i select.
+	for _, want := range []string{
+		`<span><i style="background:var(--series-1)"></i>Series A</span>`,
+		`<span><i style="background:var(--series-2)"></i>Series B</span>`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("legend does not carry %s", want)
+		}
 	}
-	if !strings.Contains(doc, "Series B") {
-		t.Error("legend missing Series B")
+	if strings.Contains(doc, "ZgotmplZ") {
+		t.Error("a swatch colour was filtered to ZgotmplZ: the token was interpolated as a plain string, not as template.CSS")
+	}
+	for _, invented := range []string{"leg-item", "swatch", "fig-title", "fig-cap", `class="figure"`} {
+		if strings.Contains(doc, invented) {
+			t.Errorf("the figure partial emits %q, which report.css does not define", invented)
+		}
+	}
+}
+
+// TestFigureUsesTheStylesheetsContract pins the rest of the figure block: the
+// title is a child <h3> and the caption a child <p class="cap">, because
+// report.css selects them as .fig > h3 and .fig > .cap. A <div class="fig-title">
+// renders as unstyled body text and costs the document its outline entry.
+//
+// The caption sits above the chart, matching reference/exec-summary.html.
+func TestFigureUsesTheStylesheetsContract(t *testing.T) {
+	c := LineChart{
+		Title:   "One series",
+		XLabels: []string{"Jan", "Feb"},
+		Series:  []Series{{Label: "A", Values: []float64{10, 20}, EndRaw: "20"}},
+		YTicks:  []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+		Zero:    true,
+	}
+
+	r := singlePanelReport()
+	r.Panels[0].Sections = []Section{{
+		ID:      "s-contract",
+		Title:   "Figure contract",
+		Partial: "section_figure",
+		VM: Figure{
+			Title: "Daily net amortized cost",
+			Cap:   "The y-axis starts at zero.",
+			Chart: &c,
+			Table: &Table{ID: "t-contract", Cols: []Col{{Head: "Month"}}, Rows: []Row{}},
+		},
+	}}
+
+	doc := renderString(t, r)
+
+	for _, want := range []string{
+		`<div class="fig">`,
+		`<h3>Daily net amortized cost</h3>`,
+		`<p class="cap">The y-axis starts at zero.</p>`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the figure block does not carry %s", want)
+		}
+	}
+
+	// Order: title, caption, then the chart (reference/exec-summary.html).
+	title := mustIndex(t, doc, "<h3>Daily net amortized cost</h3>")
+	caption := mustIndex(t, doc, `<p class="cap">`)
+	svg := mustIndex(t, doc, "<svg")
+	if title > caption || caption > svg {
+		t.Errorf("figure children are out of order: h3 at %d, caption at %d, svg at %d", title, caption, svg)
 	}
 }
 

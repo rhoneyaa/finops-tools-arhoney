@@ -54,9 +54,17 @@ func TestSortGlyphsMatchTheParser(t *testing.T) {
 		asc  = "▴" // ▴
 		desc = "▾" // ▾
 	)
-	// The strip expression inside numOf, found by its shape rather than by a
-	// line number so a reformat does not break the test.
-	strip := regexp.MustCompile(`\.replace\(/\[[^/]*\]/g, ''\)`).FindString(js)
+	// numOf's own body first. The strip expression is found by its shape
+	// rather than by a line number so a reformat does not break the test — but
+	// searched for inside numOf and nowhere else, because the file's first
+	// match is not necessarily the parser's, and a test that asserts on some
+	// other function's replace would go on passing while the pair it exists to
+	// pin drifts apart.
+	body := regexp.MustCompile(`(?s)function numOf\(s\) \{.*?\n  \}`).FindString(js)
+	if body == "" {
+		t.Fatal("could not find function numOf in report.js")
+	}
+	strip := regexp.MustCompile(`\.replace\(/\[[^/]*\]/g, ''\)`).FindString(body)
 	if strip == "" {
 		t.Fatal("could not find numOf's character-class strip expression in report.js")
 	}
@@ -142,6 +150,58 @@ func TestPrintRevealsEveryScopeWithoutTheScript(t *testing.T) {
 	}
 	if i, j := strings.Index(css, string(reportCSS)), strings.Index(css, ".scope-panel[hidden]"); i < 0 || j < i {
 		t.Error("the local addition does not come after report.css, so a later vendored rule could win on specificity")
+	}
+}
+
+// TestWhyPopoverHasBothHalves is the static half of R-10.8, and the half that
+// would have caught a dead control.
+//
+// section_kpis.html emits the popover modules.md § KPI row specifies — a
+// .whywrap, a .why button with aria-expanded, and a .pop carrying the hidden
+// attribute. Whether it ever OPENS depends on two things that live outside the
+// template: four rules the vendored report.css does not define, and a handler
+// report.js did not have. With either missing the ? renders, takes focus,
+// reports aria-expanded="false" for good and does nothing — and
+// checkTitleOnWhyButton, the R-10.8 gate, reports green the whole time.
+//
+// The runtime half is browser_test.go's 4.23.
+func TestWhyPopoverHasBothHalves(t *testing.T) {
+	css := string(InlineCSS())
+
+	// The four rules from modules.md § KPI row, transcribed.
+	for _, rule := range []string{
+		".whywrap { position: relative; display: inline-flex; }",
+		".pop { position: absolute; left: -8px; top: calc(100% + 7px); z-index: 5; width: 248px; }",
+		".pop[hidden] { display: none; }",
+		".whywrap:hover .pop, .whywrap:focus-within .pop { display: block !important; }",
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("the stylesheet is missing the popover rule %q (R-10.8, modules.md § KPI row)", rule)
+		}
+	}
+
+	// Appended after the vendored file, never written into it: report.css and
+	// tokens.css are pinned by digest.
+	reportCSS, err := assetFS.ReadFile("assets/report.css")
+	if err != nil {
+		t.Fatalf("read report.css: %v", err)
+	}
+	if strings.Contains(string(reportCSS), ".whywrap") {
+		t.Error("the popover rules were written into the vendored report.css instead of appended after it")
+	}
+	if i, j := strings.Index(css, string(reportCSS)), strings.Index(css, ".whywrap {"); i < 0 || j < i {
+		t.Error("the local addition does not come after report.css, so a vendored rule could win on specificity")
+	}
+
+	// The script half. CSS covers hover and focus-within; it cannot latch the
+	// popover open for a tap, which is the entire reason R-10.8 forbids a
+	// title attribute.
+	js := reportJS(t)
+	if !strings.Contains(js, "function wireWhy") {
+		t.Error("report.js has no wireWhy; the ? would not answer a click or a keypress (R-10.8)")
+	}
+	if !strings.Contains(js, "wireWhy(document)") {
+		t.Error("wireWhy is never called from init; the handler exists and is never bound (R-10.8)")
 	}
 }
 

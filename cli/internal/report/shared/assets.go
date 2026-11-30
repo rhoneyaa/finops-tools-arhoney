@@ -52,6 +52,40 @@ const localPrintCSS = `
 }
 `
 
+// localPopoverCSS is the second local addition, appended for the same reason
+// as localPrintCSS and under the same rule.
+//
+// modules.md § KPI row specifies four rules for the provenance popover —
+// .whywrap, .pop, .pop[hidden] and the hover/focus-within reveal — and the
+// vendored report.css carries none of them. It styles .why alone, because the
+// reference mockup still used a native title attribute and never needed a
+// popover box; the vendored copy is behind its own spec, and REQUIREMENTS.md
+// § 12.3 names that title as the defect to fix.
+//
+// Without these rules the markup section_kpis.html emits is a dead control:
+// hidden is a UA stylesheet rule, nothing in the document removes it, and the
+// ? renders, takes focus, reports aria-expanded="false" and does nothing on
+// hover, focus or click. R-10.8 is a MUST.
+//
+// This is the hover and focus half. wireWhy in report.js is the click and
+// keyboard half, because CSS cannot latch a popover open for a tap — which is
+// the whole reason a title attribute is forbidden. Both are needed; neither is
+// sufficient. It belongs upstream in report.css beside .why, and until it
+// lands there it lives here where the vendored copies stay byte-identical to
+// their source.
+const localPopoverCSS = `
+
+/* Local addition, pending upstream. R-10.8: the KPI provenance ? opens on
+   hover, on focus and on click. report.css styles .why but defines neither
+   .whywrap nor .pop, so the popover its own specified markup carries has no
+   box and never shows. Transcribed from modules.md § KPI row. */
+.whywrap { position: relative; display: inline-flex; }
+.pop { position: absolute; left: -8px; top: calc(100% + 7px); z-index: 5; width: 248px; }
+.pop[hidden] { display: none; }
+/* a pointer gets the quick read; a tap gets the same sentence, from wireWhy */
+.whywrap:hover .pop, .whywrap:focus-within .pop { display: block !important; }
+`
+
 // InlineCSS returns the complete stylesheet for embedding in <style> elements.
 // The result is computed once and cached: @font-face declarations with
 // base64-encoded WOFF2 data URIs, followed by tokens.css, followed by
@@ -114,6 +148,7 @@ func InlineCSS() template.CSS {
 		// by digest, so anything this package needs on top is appended here
 		// where the diff is visible and the pin still holds.
 		sb.WriteString(localPrintCSS)
+		sb.WriteString(localPopoverCSS)
 
 		inlineCSS = template.CSS(sb.String())
 	})

@@ -43,10 +43,11 @@ test('numOf strips the two sort glyphs and nothing else stands in for them', () 
   assert.equal(numOf('$4.90M ▴'), 4900000);
   assert.equal(numOf('$4.90M ▾'), 4900000);
 
-  // And this is how a glyph swap fails: the magnitude suffix is no longer at
-  // the end of the string, the multiplier is lost, and the column exports
-  // 4.9 instead of 4,900,000 with nothing on screen to say so.
-  assert.equal(numOf('$4.90M ↑'), 4.9);
+  // And this is how a glyph swap fails: the glyph is left in the string, the
+  // string no longer parses whole, and the column silently degrades to text
+  // in every sort and every export. It used to be worse — parseFloat took the
+  // numeric prefix and the column exported 4.9 where the report said $4.90M.
+  assert.equal(numOf('$4.90M ↑'), null);
 });
 
 test('numOf returns null for text, so the column sorts alphabetically', () => {
@@ -54,6 +55,27 @@ test('numOf returns null for text, so the column sorts alphabetically', () => {
   assert.equal(numOf(''), null);
   assert.equal(numOf('—'), null);
   assert.equal(numOf('n/a'), null);
+});
+
+test('numOf requires the whole string to parse, not a numeric prefix', () => {
+  // A date is the case that mattered: parseFloat('2026-05-23') is 2026 for
+  // every row in the column, Array.sort is stable, and the Date column's sort
+  // moved nothing in either direction while the glyph and aria-sort flipped.
+  // null puts it on formatting.md § 7's localeCompare fallback, where ISO 8601
+  // sorts chronologically.
+  assert.equal(numOf('2026-05-23'), null);
+  assert.equal(numOf('2026-07'), null);
+
+  // A ranked key cell: the badge and the name run together in textContent.
+  // It exports as "Amazon EC2" and used to sort as the number 1.
+  assert.equal(numOf('01Amazon EC2'), null);
+
+  // Still numbers, and still the formatters' own output.
+  assert.equal(numOf('6.7%'), 6.7);
+  assert.equal(numOf('$4.90M'), 4900000);
+  assert.equal(numOf('−$1,670'), -1670);
+  assert.equal(numOf('.5'), 0.5);
+  assert.equal(numOf('-'), null, 'a lone sign is not a number');
 });
 
 /* ── csvCell: R-7.10 quoting ─────────────────────────────────────────────── */
