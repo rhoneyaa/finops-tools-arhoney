@@ -69,7 +69,7 @@ type LineChart struct {
 	XLabels []string
 	Series  []Series
 	YTicks  []Tick
-	Zero    bool // force the y-axis to start at zero
+	Zero    bool // include zero in the y-domain from whichever side it is missing
 }
 
 // seriesPalette is the fixed categorical palette (R-4.6, R-4.7). There is no
@@ -145,8 +145,18 @@ func LineChartSVG(c LineChart) template.HTML {
 		}
 	}
 
+	// Zero means "include zero in the domain", not "clamp the domain to
+	// zero": clamping would push negative values (refunds, credits) outside
+	// the plot. Extend the domain to reach zero from whichever side it is
+	// missing, so an all-positive series gets yMin 0 and an all-negative
+	// series gets yMax 0.
 	if c.Zero {
-		yMin = 0
+		if yMin > 0 {
+			yMin = 0
+		}
+		if yMax < 0 {
+			yMax = 0
+		}
 	}
 
 	// Degenerate domain: all values identical, or one point, or all zero.
@@ -261,7 +271,10 @@ func ValidateLineChart(c LineChart) error {
 // kinds, Share bar row).
 //
 // Width is value / max * track in pixels; a zero max gives zero width, never
-// NaN (Review Focus).
+// NaN (Review Focus). A negative value (refunds, credits) clamps to a zero-
+// width bar rather than emitting a negative width, which is invalid CSS and
+// loses the bar entirely; the signed number still reaches the export through
+// the label.
 //
 // Class is set here, not left to the caller. modules.md § Cell kinds specifies
 // <td class="n"> for every drawn cell kind, and the class is not decoration:
@@ -272,10 +285,7 @@ func ValidateLineChart(c LineChart) error {
 func ShareBarCell(value, max float64, label string) Cell {
 	const trackPx = 100 // the bar track width in pixels
 
-	var widthPx float64
-	if max > 0 {
-		widthPx = (value / max) * trackPx
-	}
+	widthPx := barWidthPx(value, max, trackPx)
 
 	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i><em>%s</em></span>`,
 		widthPx, template.HTMLEscapeString(label))
@@ -286,6 +296,23 @@ func ShareBarCell(value, max float64, label string) Cell {
 	}
 }
 
+// barWidthPx is the one width computation behind both bar cell kinds: a zero
+// or negative max gives a zero-width bar, and the result is clamped to
+// [0, track] so a negative value never emits a negative CSS width.
+func barWidthPx(value, max, trackPx float64) float64 {
+	if max <= 0 {
+		return 0
+	}
+	w := (value / max) * trackPx
+	if w < 0 {
+		return 0
+	}
+	if w > trackPx {
+		return trackPx
+	}
+	return w
+}
+
 // BarOnlyCell returns a cell with a bar and no text. The raw value goes into
 // data-x so a cell whose value is drawn rather than written can still export
 // (R-7.8). Class is "n" for the reason given on ShareBarCell: data-x is read
@@ -293,10 +320,7 @@ func ShareBarCell(value, max float64, label string) Cell {
 func BarOnlyCell(value, max float64) Cell {
 	const trackPx = 100
 
-	var widthPx float64
-	if max > 0 {
-		widthPx = (value / max) * trackPx
-	}
+	widthPx := barWidthPx(value, max, trackPx)
 
 	html := fmt.Sprintf(`<span class="sb"><i style="width:%.0fpx"></i></span>`, widthPx)
 

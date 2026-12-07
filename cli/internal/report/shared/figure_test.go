@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -130,6 +132,40 @@ func TestLineChartDegenerateDomains(t *testing.T) {
 				t.Error(`output contains empty d=""`)
 			}
 		})
+	}
+}
+
+// TestLineChartAllNegativeIncludesZero asserts Zero means "include zero in the
+// domain" in both directions: for an all-negative series the domain must reach
+// up to zero, so every tick line lands inside the plot area (review finding on
+// the shared modules — the old clamp pushed ticks and points outside the plot).
+func TestLineChartAllNegativeIncludesZero(t *testing.T) {
+	c := LineChart{
+		Title:   "Net daily cost",
+		XLabels: []string{"Mon", "Tue"},
+		Series: []Series{
+			{Label: "Net", Values: []float64{-10, -5}, EndRaw: "-5"},
+		},
+		YTicks: []Tick{{Value: -10, Label: "-10"}, {Value: -5, Label: "-5"}, {Value: 0, Label: "0"}},
+		Zero:   true,
+	}
+
+	svg := string(LineChartSVG(c))
+
+	// The chart geometry is fixed (width 800, height 400, padTop 20, padBot
+	// 40), so the plot area spans y 20..360. Every gridline must land inside
+	// it; with the old clamp the zero tick rendered far above the plot.
+	for _, m := range regexp.MustCompile(`y1="(-?[\d.]+)"`).FindAllStringSubmatch(svg, -1) {
+		y, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("parse tick y %q: %v", m[1], err)
+		}
+		if y < 20 || y > 360 {
+			t.Errorf("tick at y=%s renders outside the plot area (20..360)", m[1])
+		}
+	}
+	if !strings.Contains(svg, `>0</text>`) && !strings.Contains(svg, ">0<") {
+		t.Error("zero tick label missing from output")
 	}
 }
 
@@ -291,6 +327,33 @@ func TestShareBarZeroMax(t *testing.T) {
 	// Should have width:0px or similar
 	if !strings.Contains(s, "width:0") {
 		t.Errorf("expected width:0 for zero max; got %q", s)
+	}
+}
+
+// TestShareBarNegativeValueClampsToZeroWidth asserts a negative value (refunds,
+// credits) renders a zero-width bar rather than a negative CSS width, which is
+// invalid and drops the bar entirely (review finding on the shared modules).
+func TestShareBarNegativeValueClampsToZeroWidth(t *testing.T) {
+	cell := ShareBarCell(-10, 100, "-10.00 (6.7%)")
+	s := string(cell.HTML)
+
+	if strings.Contains(s, "width:-") {
+		t.Errorf("negative value emitted a negative width: %q", s)
+	}
+	if !strings.Contains(s, "width:0") {
+		t.Errorf("expected width:0 for a negative value; got %q", s)
+	}
+	// The signed number still reaches the export through the label.
+	if !strings.Contains(s, "-10.00") {
+		t.Errorf("label lost the signed value: %q", s)
+	}
+
+	barOnly := BarOnlyCell(-10, 100)
+	if strings.Contains(string(barOnly.HTML), "width:-") {
+		t.Errorf("BarOnlyCell negative value emitted a negative width: %q", string(barOnly.HTML))
+	}
+	if barOnly.DataX != "-10.0" {
+		t.Errorf("BarOnlyCell data-x lost the signed value: %q", barOnly.DataX)
 	}
 }
 
