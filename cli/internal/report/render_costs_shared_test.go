@@ -662,6 +662,57 @@ func TestCostsKeepsTheSignOnNegativeAmounts(t *testing.T) {
 	}
 }
 
+// TestCostsDailyChartAllNegativeKeepsZeroInsideThePlot asserts a net-refund
+// month — every daily value negative — still gets a domain that includes zero.
+// The old Zero clamp only reached down from positive data; an all-negative
+// series left yMax below zero, so the zero tick rendered outside the plot box
+// and, with overflow:visible, over the page (review finding on this branch).
+func TestCostsDailyChartAllNegativeKeepsZeroInsideThePlot(t *testing.T) {
+	r := costsFixture()
+	r.Daily = []cost.DailyCostItem{
+		{Date: "2026-05-22", Amount: -20},
+		{Date: "2026-05-23", Amount: -30},
+		{Date: "2026-05-24", Amount: -40},
+	}
+
+	doc := mustCostsReport(t, r)
+	fig := findSection(t, doc, "s-daily").VM.(shared.Figure)
+	if fig.Chart == nil {
+		t.Fatal("all-negative daily data produced no chart")
+	}
+	if fig.Chart.Zero != true {
+		t.Fatal("the daily chart no longer asks for a zero axis")
+	}
+
+	svg := string(shared.LineChartSVG(*fig.Chart))
+
+	// The plot box spans y 20..360 (width 800, height 400, padTop 20, padBot
+	// 40). Every gridline — including the zero tick — must land inside it.
+	for _, m := range regexp.MustCompile(`y1="([-0-9.]+)"`).FindAllStringSubmatch(svg, -1) {
+		y, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("unparseable tick y %q", m[1])
+		}
+		if y < 20 || y > 360 {
+			t.Errorf("a tick at y=%v is outside the plot box", y)
+		}
+	}
+	// Zero is the top of the domain now, so its label is present and the
+	// negative markers sit inside the box.
+	if !strings.Contains(svg, ">$0</text>") {
+		t.Error("the zero tick label is missing from the all-negative chart")
+	}
+	for _, m := range regexp.MustCompile(`cy="([-0-9.]+)"`).FindAllStringSubmatch(svg, -1) {
+		cy, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			t.Fatalf("unparseable cy %q", m[1])
+		}
+		if cy < 20 || cy > 360 {
+			t.Errorf("a daily marker at cy=%v is outside the plot box", cy)
+		}
+	}
+}
+
 // TestCostsOUTableDoesNotSort: the note says tree order and the Parent column
 // only reads correctly in it, so sorting is off (R-6.13, R-8.1).
 func TestCostsOUTableDoesNotSort(t *testing.T) {

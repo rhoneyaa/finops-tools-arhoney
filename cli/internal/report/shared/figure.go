@@ -149,8 +149,16 @@ func LineChartSVG(c LineChart) template.HTML {
 	// Clamping drops a negative point below the plot box, and the SVG is
 	// rendered with overflow:visible, so it draws over the page rather than
 	// being hidden. A refund or credit in a cost series is ordinary data.
-	if c.Zero && yMin > 0 {
-		yMin = 0
+	// Zero must be included from whichever side it is missing: an all-positive
+	// series needs yMin 0, and an all-negative series (a net-refund month)
+	// needs yMax 0, or the zero tick renders outside the plot.
+	if c.Zero {
+		if yMin > 0 {
+			yMin = 0
+		}
+		if yMax < 0 {
+			yMax = 0
+		}
 	}
 
 	// Degenerate domain: all values identical, or one point, or all zero.
